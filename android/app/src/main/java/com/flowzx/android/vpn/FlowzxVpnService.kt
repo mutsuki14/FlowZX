@@ -85,7 +85,7 @@ class FlowzxVpnService : VpnService() {
             repo.setConnectionState(ConnectionState.CONNECTED)
             repo.appendLog(
                 "INFO",
-                "TUN established (MTU=${settings.mtu}, core=$coreName, mode=${settings.proxyMode.label})"
+                "TUN established (stack=${settings.tunStack.label}, MTU=${settings.mtu}, dns=${settings.remoteDns}, fakeIp=${settings.fakeIpEnabled}, core=$coreName)"
             )
 
             statsJob?.cancel()

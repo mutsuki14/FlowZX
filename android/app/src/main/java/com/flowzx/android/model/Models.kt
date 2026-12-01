@@ -99,12 +99,50 @@ data class TrafficStats(
 )
 
 @Serializable
+enum class TunStack(val label: String) {
+    MIXED("mixed"),
+    SYSTEM("system"),
+    GVISOR("gvisor")
+}
+
+@Serializable
+enum class SubProxyPolicy(val label: String) {
+    FOLLOW("跟随订阅"),
+    PROXY("全部代理"),
+    DIRECT("全部直连")
+}
+
+@Serializable
+enum class LogLevel(val label: String) {
+    DEBUG("debug"),
+    INFO("info"),
+    WARN("warn"),
+    ERROR("error")
+}
+
+@Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val proxyMode: ProxyMode = ProxyMode.RULE,
+    // DNS
+    val remoteDns: String = "https://1.1.1.1/dns-query",
+    val directDns: String = "https://223.5.5.5/dns-query",
+    val fakeIpEnabled: Boolean = true,
+    val dnsSniffing: Boolean = true,
+    // TUN & Network
+    val tunStack: TunStack = TunStack.MIXED,
+    val mtu: Int = 9000,
+    val mixedPort: Int = 7890,
+    val allowLan: Boolean = false,
     val perAppProxyEnabled: Boolean = false,
     val bypassLan: Boolean = true,
     val ipv6Enabled: Boolean = false,
-    val mtu: Int = 9000,
-    val dnsServer: String = "https://1.1.1.1/dns-query"
+    // Subscription & SpeedTest
+    val subProxyPolicy: SubProxyPolicy = SubProxyPolicy.FOLLOW,
+    val defaultUserAgent: String = "FlowZX-Android/4.8.0",
+    val speedTestUrl: String = "https://www.gstatic.com/generate_204",
+    val autoUpdateHours: Int = 0, // 0 = off, 6, 12, 24
+    // Core & Logging
+    val defaultPreferredCore: PreferredCore = PreferredCore.SING_BOX,
+    val logLevel: LogLevel = LogLevel.INFO
 )
