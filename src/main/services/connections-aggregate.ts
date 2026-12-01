@@ -35,7 +35,11 @@ function outboundOf(c: ConnectionEntry): string {
 }
 
 function flowsToArr(flows: Map<string, number>): ConnectionAggHost['flows'] {
-  return Array.from(flows.entries()).map(([outbound, count]) => ({ outbound, count }));
+  const arr: ConnectionAggHost['flows'] = [];
+  for (const [outbound, count] of flows) {
+    arr.push({ outbound, count });
+  }
+  return arr;
 }
 
 export function aggregateConnections(
@@ -46,12 +50,16 @@ export function aggregateConnections(
   const hostMap = new Map<string, { count: number; flows: Map<string, number> }>();
   const outboundTotals = new Map<string, number>();
 
-  for (const c of conns) {
+  for (let i = 0; i < conns.length; i++) {
+    const c = conns[i];
     const ob = outboundOf(c);
     // outbound 计入所有连接（含无名，与原 layout 的 outboundTotals 同口径——右列节点高度按全部连接算）。
     outboundTotals.set(ob, (outboundTotals.get(ob) || 0) + 1);
     const name = hostNameOf(c);
-    if (!name.trim()) continue; // 无名连接：计 total/outbound、不建 host 节点（对齐原 layout 过滤）
+    if (!name) continue;
+    if ((name.charCodeAt(0) <= 32 || name.charCodeAt(name.length - 1) <= 32) && !name.trim()) {
+      continue; // 无名连接：计 total/outbound、不建 host 节点（对齐原 layout 过滤）
+    }
     let h = hostMap.get(name);
     if (!h) {
       h = { count: 0, flows: new Map() };
@@ -62,21 +70,25 @@ export function aggregateConnections(
   }
 
   const sorted = Array.from(hostMap.entries()).sort((a, b) => b[1].count - a[1].count);
-  let hosts: ConnectionAggHost[];
+  const hosts: ConnectionAggHost[] = [];
   if (sorted.length > topN) {
-    const top = sorted.slice(0, topN);
+    for (let i = 0; i < topN; i++) {
+      const [name, d] = sorted[i];
+      hosts.push({ name, count: d.count, flows: flowsToArr(d.flows) });
+    }
     const othersFlows = new Map<string, number>();
     let othersCount = 0;
-    for (const [, d] of sorted.slice(topN)) {
+    for (let i = topN; i < sorted.length; i++) {
+      const d = sorted[i][1];
       othersCount += d.count;
       for (const [k, v] of d.flows) othersFlows.set(k, (othersFlows.get(k) || 0) + v);
     }
-    hosts = [
-      ...top.map(([name, d]) => ({ name, count: d.count, flows: flowsToArr(d.flows) })),
-      { name: TOPOLOGY_OTHERS_KEY, count: othersCount, flows: flowsToArr(othersFlows) },
-    ];
+    hosts.push({ name: TOPOLOGY_OTHERS_KEY, count: othersCount, flows: flowsToArr(othersFlows) });
   } else {
-    hosts = sorted.map(([name, d]) => ({ name, count: d.count, flows: flowsToArr(d.flows) }));
+    for (let i = 0; i < sorted.length; i++) {
+      const [name, d] = sorted[i];
+      hosts.push({ name, count: d.count, flows: flowsToArr(d.flows) });
+    }
   }
 
   const outbounds = Array.from(outboundTotals.entries())

@@ -62,9 +62,18 @@ export function redactVlessEncryption(raw: string): string {
 /** url 类键名（值按 url 处理：仅保留 origin，path/query 都打码——订阅 token 可能在 path 或 query）。 */
 export const URL_KEYS: ReadonlySet<string> = new Set(['url']);
 
+const NORMALIZE_KEY_CACHE = new Map<string, string>();
+const NORMALIZE_KEY_CACHE_LIMIT = 1024;
+
 /** 归一键名：小写 + 去 _/-，使 privateKey / private_key / private-key 等价比较。导出供调用方构造叠加密钥集。 */
 export function normalizeKey(key: string): string {
-  return key.toLowerCase().replace(/[_-]/g, '');
+  const cached = NORMALIZE_KEY_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const normalized = key.toLowerCase().replace(/[_-]/g, '');
+  if (NORMALIZE_KEY_CACHE.size < NORMALIZE_KEY_CACHE_LIMIT) {
+    NORMALIZE_KEY_CACHE.set(key, normalized);
+  }
+  return normalized;
 }
 
 /**
@@ -111,7 +120,10 @@ export function redactDeep(value: unknown, extraSecretKeys?: ReadonlySet<string>
       childExtra = merged;
     }
 
-    for (const [k, v] of Object.entries(src)) {
+    const keys = Object.keys(src);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = src[k];
       const nk = normalizeKey(k);
       if (v == null) {
         out[k] = v;
@@ -282,6 +294,42 @@ export function collectNodeIdentifiers(
   return out;
 }
 
+interface CompiledIdentifierMatcher {
+  len: number;
+  re: RegExp | null;
+  map: Map<string, string>;
+}
+
+const IDENTIFIER_MATCHER_CACHE = new WeakMap<
+  readonly NodeIdentifier[],
+  CompiledIdentifierMatcher
+>();
+
+function getIdentifierMatcher(ids: readonly NodeIdentifier[]): CompiledIdentifierMatcher {
+  const cached = IDENTIFIER_MATCHER_CACHE.get(ids);
+  if (cached && cached.len === ids.length) return cached;
+
+  const sorted = [...ids].sort((a, b) => b.value.length - a.value.length);
+  const map = new Map<string, string>();
+  const patterns: string[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const { value, placeholder } = sorted[i];
+    if (!value) continue;
+    const lower = value.toLowerCase();
+    if (!map.has(lower)) {
+      map.set(lower, placeholder);
+      patterns.push(escapeRegExp(value));
+    }
+  }
+  const re =
+    patterns.length > 0
+      ? new RegExp(`(?<![\\w.-])(?:${patterns.join('|')})(?![\\w.-])`, 'gi')
+      : null;
+  const compiled: CompiledIdentifierMatcher = { len: ids.length, re, map };
+  IDENTIFIER_MATCHER_CACHE.set(ids, compiled);
+  return compiled;
+}
+
 /**
  * 在任意文本（日志 tail / 序列化后的配置）里把节点标识符替换为占位符。
  * 长值优先（防短值先替坏长值）、大小写不敏感（日志域名常小写）、正则转义。
@@ -291,15 +339,10 @@ export function collectNodeIdentifiers(
  */
 export function redactIdentifiers(text: string, ids: readonly NodeIdentifier[]): string {
   if (!text || ids.length === 0) return text;
-  const sorted = [...ids].sort((a, b) => b.value.length - a.value.length);
-  let out = text;
-  for (const { value, placeholder } of sorted) {
-    out = out.replace(
-      new RegExp(`(?<![\\w.-])${escapeRegExp(value)}(?![\\w.-])`, 'gi'),
-      placeholder
-    );
-  }
-  return out;
+  const { re, map } = getIdentifierMatcher(ids);
+  if (!re) return text;
+  re.lastIndex = 0;
+  return text.replace(re, (match) => map.get(match.toLowerCase()) ?? match);
 }
 
 /**
