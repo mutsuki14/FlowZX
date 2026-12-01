@@ -1,0 +1,107 @@
+package com.flowzx.android.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.ui.screens.HomeScreen
+import com.flowzx.android.ui.screens.LogsScreen
+import com.flowzx.android.ui.screens.RulesScreen
+import com.flowzx.android.ui.screens.ServersScreen
+import com.flowzx.android.ui.screens.SettingsScreen
+import com.flowzx.android.ui.theme.LocalConduitColors
+
+private enum class FlowzxTab(val route: String, val label: String, val icon: ImageVector) {
+    HOME("home", "首页", Icons.Rounded.Home),
+    SERVERS("servers", "节点", Icons.Rounded.Dns),
+    RULES("rules", "规则", Icons.Rounded.Route),
+    LOGS("logs", "日志", Icons.Rounded.Terminal),
+    SETTINGS("settings", "设置", Icons.Rounded.Settings)
+}
+
+@Composable
+fun FlowzxNavHost(
+    repository: FlowzxRepository,
+    onToggleVpn: () -> Unit
+) {
+    val navController = rememberNavController()
+    val c = LocalConduitColors.current
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    Scaffold(
+        containerColor = c.bg,
+        bottomBar = {
+            NavigationBar(
+                containerColor = c.surface,
+                contentColor = c.fg
+            ) {
+                FlowzxTab.entries.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = c.flowHi,
+                            selectedTextColor = c.flowHi,
+                            indicatorColor = c.flowWeak,
+                            unselectedIconColor = c.fgFaint,
+                            unselectedTextColor = c.fgFaint
+                        )
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = FlowzxTab.HOME.route,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(FlowzxTab.HOME.route) {
+                HomeScreen(
+                    repository = repository,
+                    onToggleVpn = onToggleVpn,
+                    onNavigateServers = {
+                        navController.navigate(FlowzxTab.SERVERS.route) {
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+            composable(FlowzxTab.SERVERS.route) { ServersScreen(repository) }
+            composable(FlowzxTab.RULES.route) { RulesScreen(repository) }
+            composable(FlowzxTab.LOGS.route) { LogsScreen(repository) }
+            composable(FlowzxTab.SETTINGS.route) { SettingsScreen(repository) }
+        }
+    }
+}

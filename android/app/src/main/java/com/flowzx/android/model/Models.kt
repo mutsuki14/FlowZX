@@ -1,0 +1,110 @@
+package com.flowzx.android.model
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+@Serializable
+enum class PreferredCore(val label: String) {
+    SING_BOX("sing-box"),
+    XRAY("Xray")
+}
+
+@Serializable
+enum class ProxyMode(val label: String, val desc: String) {
+    RULE("规则模式", "按规则分流，国内直连、海外代理"),
+    GLOBAL("全局模式", "全部流量经由当前选中节点"),
+    DIRECT("直连模式", "全部流量直连，不经过代理")
+}
+
+@Serializable
+enum class ConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    ERROR
+}
+
+@Serializable
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色")
+}
+
+@Serializable
+data class SubscriptionItem(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val url: String,
+    val preferredCore: PreferredCore = PreferredCore.SING_BOX,
+    val autoUpdate: Boolean = false,
+    val userAgent: String = "",
+    val lastUpdated: Long = System.currentTimeMillis(),
+    val nodeCount: Int = 0
+)
+
+@Serializable
+data class ServerNode(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val protocol: String,
+    val address: String,
+    val port: Int,
+    val subscriptionId: String? = null,
+    val network: String = "tcp",
+    val security: String = "",
+    val useXrayCore: Boolean = false,
+    val latencyMs: Int? = null,
+    val rawUri: String = ""
+) {
+    fun canUseXrayCore(): Boolean {
+        val p = protocol.lowercase()
+        if (p !in setOf("vless", "vmess", "trojan", "shadowsocks")) return false
+        val n = network.lowercase()
+        if (n == "http" || n == "h2") return false
+        if (security.lowercase() == "reality" && (n == "ws" || n == "httpupgrade")) return false
+        return true
+    }
+
+    fun effectiveCore(): PreferredCore {
+        val n = network.lowercase()
+        if (n == "xhttp" || n == "splithttp") return PreferredCore.XRAY
+        if (useXrayCore && canUseXrayCore()) return PreferredCore.XRAY
+        return PreferredCore.SING_BOX
+    }
+}
+
+@Serializable
+data class RoutingRule(
+    val id: String = UUID.randomUUID().toString(),
+    val type: String, // domain_suffix, ip_cidr, geosite, geoip
+    val value: String,
+    val action: String, // proxy, direct, reject
+    val enabled: Boolean = true
+)
+
+data class LogEntry(
+    val id: Long,
+    val timestamp: String,
+    val level: String, // INFO, WARN, ERROR
+    val message: String
+)
+
+data class TrafficStats(
+    val upSpeedBps: Long = 0L,
+    val downSpeedBps: Long = 0L,
+    val totalUpBytes: Long = 0L,
+    val totalDownBytes: Long = 0L,
+    val activeConnections: Int = 0
+)
+
+@Serializable
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val proxyMode: ProxyMode = ProxyMode.RULE,
+    val perAppProxyEnabled: Boolean = false,
+    val bypassLan: Boolean = true,
+    val ipv6Enabled: Boolean = false,
+    val mtu: Int = 9000,
+    val dnsServer: String = "https://1.1.1.1/dns-query"
+)
