@@ -143,6 +143,8 @@ export type TunMtu = 'auto' | number;
 // 订阅配置
 // ============================================================================
 
+export type SubscriptionPreferredCore = 'sing-box' | 'xray';
+
 export interface SubscriptionConfig {
   id: string;
   name: string;
@@ -156,6 +158,8 @@ export interface SubscriptionConfig {
   // 该订阅是否经代理更新（per-sub；默认 false=直连）。仅全局 subscriptionProxyPolicy='follow' 时生效，
   // 'proxy'/'direct' 时被全局覆盖（忽略本字段）。生效求值见 shared/subscription-proxy#resolveSubscriptionViaProxy。
   updateViaProxy?: boolean;
+  // 订阅优先使用的内核：'sing-box'（默认，仅必须特性走 Xray）或 'xray'（兼容节点自动启用 useXrayCore，不兼容协议仍走 sing-box）。
+  preferredCore?: SubscriptionPreferredCore;
   // 订阅流量/到期信息（从 Subscription-UserInfo header 解析）
   userInfo?: {
     upload?: number; // 已上传字节

@@ -14,7 +14,7 @@
  *
  * 纯模块：不 import electron/node，可在渲染端直接使用。
  */
-import type { ServerConfig } from './types';
+import type { ServerConfig, SubscriptionPreferredCore } from './types';
 
 /** Xray 内核结构化承载的协议（表单可编辑字段 → Xray outbound 的映射见 main/services/xray-config-builder）。 */
 export const XRAY_STRUCTURED_PROTOCOLS: readonly string[] = [
@@ -195,4 +195,47 @@ export function xrayOutboundDisplayAddress(outbound: Record<string, unknown>): {
     if (m) return { address: m[1], port: Number(m[2]) };
   }
   return { address: '', port: 0 };
+}
+
+/**
+ * 按订阅的 preferredCore 为拉取到的节点应用内核偏好：
+ *  - 'xray'：所有兼容 Xray 的节点（canUseXrayCore=true）置 useXrayCore=true；不兼容协议保持原样（自动回落 sing-box）。
+ *  - 'sing-box' / undefined：保持默认（仅必须 Xray 特性的节点走 Xray，其余走 sing-box）。
+ */
+export function applySubscriptionPreferredCore(
+  servers: ServerConfig[],
+  preferredCore?: SubscriptionPreferredCore
+): ServerConfig[] {
+  if (preferredCore !== 'xray') return servers;
+  return servers.map((s) => (canUseXrayCore(s) ? { ...s, useXrayCore: true } : s));
+}
+
+/**
+ * 用户编辑订阅并切换 preferredCore 时，同步更新该订阅下已有节点的 useXrayCore 标记。
+ */
+export function applyPreferredCoreToExistingServers(
+  servers: ServerConfig[],
+  subscriptionId: string,
+  preferredCore?: SubscriptionPreferredCore
+): { servers: ServerConfig[]; changed: boolean } {
+  let changed = false;
+  const wantXray = preferredCore === 'xray';
+  const next = servers.map((s) => {
+    if (s.subscriptionId !== subscriptionId) return s;
+    if (wantXray) {
+      if (canUseXrayCore(s) && s.useXrayCore !== true) {
+        changed = true;
+        return { ...s, useXrayCore: true };
+      }
+      return s;
+    }
+    if (s.useXrayCore === true) {
+      changed = true;
+      const copy = { ...s };
+      delete copy.useXrayCore;
+      return copy;
+    }
+    return s;
+  });
+  return { servers: next, changed };
 }

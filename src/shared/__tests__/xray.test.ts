@@ -13,6 +13,8 @@ import {
   isValidXrayOutbound,
   xrayOutboundDisplayAddress,
   isXhttpNetwork,
+  applySubscriptionPreferredCore,
+  applyPreferredCoreToExistingServers,
 } from '../xray';
 
 const node = (over: Partial<ServerConfig>): ServerConfig =>
@@ -319,5 +321,36 @@ describe('辅助谓词', () => {
       })
     ).toEqual({ address: '2001:db8::1', port: 51820 });
     expect(xrayOutboundDisplayAddress({ protocol: 'freedom' })).toEqual({ address: '', port: 0 });
+  });
+
+  it('applySubscriptionPreferredCore：preferredCore=xray 仅对兼容节点开启 useXrayCore，不兼容协议保持 sing-box', () => {
+    const vless = node({ id: 'v1', protocol: 'vless' });
+    const hy2 = node({ id: 'h1', protocol: 'hysteria2', uuid: undefined, password: 'p' });
+    const resXray = applySubscriptionPreferredCore([vless, hy2], 'xray');
+    expect(resXray[0].useXrayCore).toBe(true);
+    expect(requiresXrayCore(resXray[0])).toBe(true);
+    expect(resXray[1].useXrayCore).toBeUndefined();
+    expect(requiresXrayCore(resXray[1])).toBe(false);
+
+    const resDefault = applySubscriptionPreferredCore([vless, hy2], 'sing-box');
+    expect(resDefault[0].useXrayCore).toBeUndefined();
+    expect(requiresXrayCore(resDefault[0])).toBe(false);
+  });
+
+  it('applyPreferredCoreToExistingServers：切换订阅 preferredCore 时仅更新所属订阅节点', () => {
+    const s1 = node({ id: 's1', subscriptionId: 'sub-a', protocol: 'vless' });
+    const s2 = node({ id: 's2', subscriptionId: 'sub-a', protocol: 'hysteria2', uuid: undefined });
+    const s3 = node({ id: 's3', subscriptionId: 'sub-b', protocol: 'vless' });
+
+    const toXray = applyPreferredCoreToExistingServers([s1, s2, s3], 'sub-a', 'xray');
+    expect(toXray.changed).toBe(true);
+    expect(toXray.servers[0].useXrayCore).toBe(true);
+    expect(toXray.servers[1].useXrayCore).toBeUndefined();
+    expect(toXray.servers[2].useXrayCore).toBeUndefined();
+
+    const toSingbox = applyPreferredCoreToExistingServers(toXray.servers, 'sub-a', 'sing-box');
+    expect(toSingbox.changed).toBe(true);
+    expect(toSingbox.servers[0].useXrayCore).toBeUndefined();
+    expect(toSingbox.servers[2].useXrayCore).toBeUndefined();
   });
 });

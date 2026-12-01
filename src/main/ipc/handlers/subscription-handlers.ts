@@ -8,6 +8,10 @@ import { SubscriptionService, SubscriptionUpdateResult } from '../../services/Su
 import type { SubscriptionPreviewResult } from '../../../shared/subscription-preview';
 import { ConfigManager } from '../../services/ConfigManager';
 import { resolveSubscriptionViaProxy } from '../../../shared/subscription-proxy';
+import {
+  applyPreferredCoreToExistingServers,
+  applySubscriptionPreferredCore,
+} from '../../../shared/xray';
 import { DIRECT_SERVER_ID } from '../../../shared/direct-selection';
 import { pickViableFallbackExit } from '../../../shared/fallback-exit';
 import { mt } from '../../i18n';
@@ -61,8 +65,28 @@ export function registerSubscriptionHandlers(
         throw new Error(`订阅不存在: ${args.subscription.id}`);
       }
 
+      const prev = config.subscriptions[index];
       config.subscriptions[index] = args.subscription;
+
+      let corePrefChanged = false;
+      const prevCore = prev.preferredCore ?? 'sing-box';
+      const nextCore = args.subscription.preferredCore ?? 'sing-box';
+      if (prevCore !== nextCore) {
+        const applied = applyPreferredCoreToExistingServers(
+          config.servers,
+          args.subscription.id,
+          args.subscription.preferredCore
+        );
+        if (applied.changed) {
+          config.servers = applied.servers;
+          corePrefChanged = true;
+        }
+      }
+
       await configManager.saveConfig(config);
+      if (corePrefChanged) {
+        applyConfigForcingRestart?.(config);
+      }
     }
   );
 
@@ -131,7 +155,10 @@ export function registerSubscriptionHandlers(
           };
         }
 
-        const fetchedServers = result.servers;
+        const fetchedServers = applySubscriptionPreferredCore(
+          result.servers,
+          subscription.preferredCore
+        );
 
         // 获取原来的该订阅下的节点，按稳定指纹对账（不依赖显示名）
         const oldServers = config.servers.filter((s) => s.subscriptionId === subscription.id);

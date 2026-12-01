@@ -20,6 +20,7 @@ import type { LogManager } from './LogManager';
 import { SubscriptionService } from './SubscriptionService';
 import type { UserConfig } from '../../shared/types';
 import { resolveSubscriptionViaProxy } from '../../shared/subscription-proxy';
+import { applySubscriptionPreferredCore } from '../../shared/xray';
 import { DIRECT_SERVER_ID, isDirectSelection } from '../../shared/direct-selection';
 import { pickViableFallbackExit } from '../../shared/fallback-exit';
 import { referencedServerIds } from '../../shared/endpoint-routes';
@@ -237,11 +238,12 @@ export class SubscriptionScheduler {
           continue;
         }
         const oldServers = fresh.servers.filter((s) => s.subscriptionId === f.subId);
+        const fetchedWithCore = applySubscriptionPreferredCore(f.servers, sub.preferredCore);
         const {
           servers: kept,
           deletedIds,
           contentChanged,
-        } = SubscriptionService.reconcileServers(oldServers, f.servers, nowIso);
+        } = SubscriptionService.reconcileServers(oldServers, fetchedWithCore, nowIso);
         // L-5：200 但内容等价（contentChanged=false，非 partial）→ 仅刷元数据 + validators，不替换 servers（避免顺序 churn）。
         if (!contentChanged && !f.partial) {
           sub.lastUpdated = nowIso;

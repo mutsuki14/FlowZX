@@ -20,7 +20,7 @@ import {
   AlertTriangle,
   ChevronDown,
 } from 'lucide-react';
-import type { SubscriptionConfig } from '@/bridge/types';
+import type { SubscriptionConfig, SubscriptionPreferredCore } from '@/bridge/types';
 import {
   SUBSCRIPTION_ERROR_I18N_KEY,
   type SubscriptionErrorKind,
@@ -56,6 +56,7 @@ export function SubscriptionDialog({
   const [autoUpdate, setAutoUpdate] = useState(false); // 新增订阅默认【关闭】自动更新：避免订阅刷新带来节点变动触发重启断流，由用户按需手动开启（开启时下方提示重启代价）
   const [userAgent, setUserAgent] = useState('');
   const [updateViaProxy, setUpdateViaProxy] = useState(false); // per-sub 经代理更新（默认关）
+  const [preferredCore, setPreferredCore] = useState<SubscriptionPreferredCore>('sing-box');
   const [appVersion, setAppVersion] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   // 字段级校验错误内联展示（§6：可归位到字段的错误不走 toast 通知流，就地红框+红字）。
@@ -86,12 +87,14 @@ export function SubscriptionDialog({
         setAutoUpdate(subscription.autoUpdate);
         setUserAgent(subscription.userAgent ?? '');
         setUpdateViaProxy(subscription.updateViaProxy ?? false);
+        setPreferredCore(subscription.preferredCore ?? 'sing-box');
       } else {
         setName('');
         setUrl('');
         setAutoUpdate(false);
         setUserAgent('');
         setUpdateViaProxy(false);
+        setPreferredCore('sing-box');
       }
     }
   }, [open, subscription]);
@@ -119,6 +122,8 @@ export function SubscriptionDialog({
         ...(trimmedUa ? { userAgent: trimmedUa } : {}),
         // 仅 true 才写入（默认关 = 不带字段，落回直连）。
         ...(updateViaProxy ? { updateViaProxy: true } : {}),
+        // 仅 'xray' 才写入（默认 'sing-box' = 不带字段，兼容存量）。
+        ...(preferredCore === 'xray' ? { preferredCore: 'xray' } : {}),
       });
       // 仅保存成功才关窗；失败(ok:false)保留对话框与已填内容，免用户重填。onSave 返回 void（旧契约）时按成功关窗。
       if (!result || result.ok) {
@@ -188,6 +193,47 @@ export function SubscriptionDialog({
               className={urlError ? 'border-destructive focus-visible:ring-destructive' : ''}
             />
             {urlError && <p className="text-sm text-destructive">{urlError}</p>}
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5">
+              <Label>{t('sub.preferredCore', '优先内核')}</Label>
+              <InfoTooltip
+                content={t(
+                  'sub.preferredCoreDescFull',
+                  '选择该订阅导入节点时优先使用的内核：sing-box（默认，仅必须特性走 Xray）或 Xray（兼容节点自动启用 Xray，不兼容协议如 Hysteria2/TUIC/WireGuard 自动回落 sing-box）。'
+                )}
+              />
+            </div>
+            <div
+              className="grid grid-cols-2 gap-2"
+              role="radiogroup"
+              aria-label={t('sub.preferredCore', '优先内核')}
+            >
+              <Button
+                type="button"
+                variant={preferredCore === 'sing-box' ? 'default' : 'outline'}
+                size="sm"
+                role="radio"
+                aria-checked={preferredCore === 'sing-box'}
+                onClick={() => setPreferredCore('sing-box')}
+              >
+                {t('sub.preferredCoreSingbox', 'sing-box（默认）')}
+              </Button>
+              <Button
+                type="button"
+                variant={preferredCore === 'xray' ? 'default' : 'outline'}
+                size="sm"
+                role="radio"
+                aria-checked={preferredCore === 'xray'}
+                onClick={() => setPreferredCore('xray')}
+              >
+                {t('sub.preferredCoreXray', 'Xray')}
+              </Button>
+            </div>
+            <div className="text-[0.8rem] text-muted-foreground">
+              {t('sub.preferredCoreDesc', '不兼容 Xray 的协议将自动回落到 sing-box。')}
+            </div>
           </div>
 
           <div className="space-y-2">
