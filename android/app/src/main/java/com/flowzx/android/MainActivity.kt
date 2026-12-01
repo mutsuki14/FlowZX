@@ -9,8 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.ui.FlowzxNavHost
@@ -33,12 +35,18 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by repository.settings.collectAsState()
+            val amoled = settings.themeMode == ThemeMode.AMOLED
             val darkTheme = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
                 ThemeMode.LIGHT -> false
             }
-            FlowzxConduitTheme(darkTheme = darkTheme) {
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+            FlowzxConduitTheme(darkTheme = darkTheme, amoled = amoled) {
                 FlowzxNavHost(
                     repository = repository,
                     onToggleVpn = { toggleVpn() }

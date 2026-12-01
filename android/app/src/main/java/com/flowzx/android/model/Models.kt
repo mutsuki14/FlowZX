@@ -28,7 +28,8 @@ enum class ConnectionState {
 enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
     LIGHT("浅色"),
-    DARK("深色")
+    DARK("深色"),
+    AMOLED("纯黑")
 }
 
 @Serializable
@@ -113,7 +114,10 @@ data class TrafficStats(
     val downSpeedBps: Long = 0L,
     val totalUpBytes: Long = 0L,
     val totalDownBytes: Long = 0L,
-    val activeConnections: Int = 0
+    val activeConnections: Int = 0,
+    val connectedSinceMs: Long = 0L,
+    val downHistory: List<Long> = emptyList(),
+    val upHistory: List<Long> = emptyList()
 )
 
 @Serializable

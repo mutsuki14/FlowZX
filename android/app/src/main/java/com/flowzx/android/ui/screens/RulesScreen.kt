@@ -6,15 +6,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -209,6 +213,12 @@ fun RulesScreen(repository: FlowzxRepository) {
                     servers.find { it.id == rule.targetServerId }?.name ?: "指定节点"
                 } else null
 
+                val stripeColor = when (rule.action) {
+                    "proxy", "node" -> c.flow
+                    "direct" -> c.ok
+                    else -> c.err
+                }
+
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -217,10 +227,23 @@ fun RulesScreen(repository: FlowzxRepository) {
                     color = c.surface,
                     border = BorderStroke(1.dp, c.line)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .background(if (rule.enabled) stripeColor else c.hair)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -293,6 +316,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

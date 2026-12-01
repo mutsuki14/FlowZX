@@ -80,15 +80,30 @@ val ConduitDarkColors = ConduitColors(
     up = Color(0xFFA78BFA)
 )
 
+val ConduitAmoledColors = ConduitDarkColors.copy(
+    bg = Color(0xFF000000),
+    surface = Color(0xFF0B0F14),
+    surface2 = Color(0xFF141A22),
+    surface3 = Color(0xFF1E2630),
+    line = Color(0xFF222A34),
+    hair = Color(0xFF2B3440)
+)
+
 val LocalConduitColors = staticCompositionLocalOf { ConduitLightColors }
 
 @Composable
 fun FlowzxConduitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    amoled: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val c = if (darkTheme) ConduitDarkColors else ConduitLightColors
-    val m3Scheme = if (darkTheme) {
+    val c = when {
+        amoled -> ConduitAmoledColors
+        darkTheme -> ConduitDarkColors
+        else -> ConduitLightColors
+    }
+    val useDarkScheme = darkTheme || amoled
+    val m3Scheme = if (useDarkScheme) {
         darkColorScheme(
             primary = c.flow,
             onPrimary = Color.White,

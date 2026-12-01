@@ -4,14 +4,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,12 +56,15 @@ import com.flowzx.android.model.PreferredCore
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
+import com.flowzx.android.ui.components.SignalBars
+import com.flowzx.android.ui.components.detectRegionBadge
 import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.launch
 
 @Composable
 fun ServersScreen(repository: FlowzxRepository) {
     val c = LocalConduitColors.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val servers by repository.servers.collectAsState()
     val subscriptions by repository.subscriptions.collectAsState()
@@ -170,55 +180,82 @@ fun ServersScreen(repository: FlowzxRepository) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { repository.selectServer(node.id) },
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                repository.selectServer(node.id)
+                            },
                         shape = RoundedCornerShape(10.dp),
                         color = if (isSelected) c.flowWeak.copy(alpha = 0.55f) else c.surface,
                         border = BorderStroke(1.dp, if (isSelected) c.flow else c.line)
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            // 3dp Conduit Teal Accent Bar for selected node
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(if (isSelected) c.flow else Color.Transparent)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = node.name,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) c.flowHi else c.fg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ConduitPill(
-                                        text = node.protocol.uppercase(),
-                                        bgColor = c.flowWeak,
-                                        fgColor = c.flowHi
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = node.name,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) c.flowHi else c.fg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    ConduitPill(
-                                        text = node.effectiveCore().label,
-                                        bgColor = c.surface3,
-                                        fgColor = c.fgDim
-                                    )
-                                    node.latencyMs?.let { ms ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        detectRegionBadge(node.name)?.let { region ->
+                                            ConduitPill(region, c.surface3, c.fg)
+                                        }
                                         ConduitPill(
-                                            text = "${ms} ms",
-                                            bgColor = if (ms < 200) c.okWeak else c.warnWeak,
-                                            fgColor = if (ms < 200) c.ok else c.warn
+                                            text = node.protocol.uppercase(),
+                                            bgColor = c.flowWeak,
+                                            fgColor = c.flowHi
                                         )
+                                        ConduitPill(
+                                            text = node.effectiveCore().label,
+                                            bgColor = c.surface3,
+                                            fgColor = c.fgDim
+                                        )
+                                        node.latencyMs?.let { ms ->
+                                            SignalBars(ms)
+                                            Text(
+                                                text = "${ms}ms",
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (ms < 120) c.ok else if (ms < 250) c.warn else c.err
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            IconButton(onClick = { repository.deleteServer(node.id) }) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除节点",
-                                    tint = c.fgFaint,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                IconButton(onClick = { repository.deleteServer(node.id) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除节点",
+                                        tint = c.fgFaint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

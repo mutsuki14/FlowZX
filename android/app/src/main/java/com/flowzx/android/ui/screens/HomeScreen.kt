@@ -1,5 +1,11 @@
 package com.flowzx.android.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -23,14 +30,23 @@ import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,10 +58,15 @@ import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
+import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.StatusDot
+import com.flowzx.android.ui.components.TrafficSparkline
+import com.flowzx.android.ui.components.detectRegionBadge
 import com.flowzx.android.ui.components.formatBytes
+import com.flowzx.android.ui.components.formatDuration
 import com.flowzx.android.ui.components.formatSpeed
 import com.flowzx.android.ui.theme.LocalConduitColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -54,6 +75,7 @@ fun HomeScreen(
     onNavigateServers: () -> Unit
 ) {
     val c = LocalConduitColors.current
+    val haptics = LocalHapticFeedback.current
     val connState by repository.connectionState.collectAsState()
     val servers by repository.servers.collectAsState()
     val selectedId by repository.selectedServerId.collectAsState()
@@ -61,6 +83,7 @@ fun HomeScreen(
     val traffic by repository.traffic.collectAsState()
 
     val selectedNode = servers.find { it.id == selectedId }
+    val isConnected = connState == ConnectionState.CONNECTED
     val statusColor = when (connState) {
         ConnectionState.CONNECTED -> c.ok
         ConnectionState.CONNECTING -> c.flow
@@ -73,6 +96,30 @@ fun HomeScreen(
         ConnectionState.ERROR -> "连接异常"
         ConnectionState.DISCONNECTED -> "未连接"
     }
+
+    // Live uptime ticker
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isConnected) {
+        while (isConnected) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val uptimeText = if (isConnected && traffic.connectedSinceMs > 0L) {
+        formatDuration(nowMs - traffic.connectedSinceMs)
+    } else "00:00:00"
+
+    // Breathing halo animation
+    val pulseTransition = rememberInfiniteTransition(label = "hero_pulse")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo_scale"
+    )
 
     Column(
         modifier = Modifier
@@ -89,17 +136,8 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text(
-                    text = "FlowZX",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = c.fg
-                )
-                Text(
-                    text = "Android · sing-box & Xray",
-                    fontSize = 12.sp,
-                    color = c.fgFaint
-                )
+                Text("FlowZX", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.fg)
+                Text("Android · sing-box & Xray", fontSize = 12.sp, color = c.fgFaint)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -107,204 +145,189 @@ fun HomeScreen(
             ) {
                 StatusDot(color = statusColor)
                 Text(
-                    text = statusText,
-                    fontSize = 13.sp,
+                    text = if (isConnected) "$statusText · $uptimeText" else statusText,
+                    fontSize = 12.sp,
+                    fontFamily = if (isConnected) FontFamily.Monospace else FontFamily.Default,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (connState == ConnectionState.CONNECTED) c.ok else c.fgDim
+                    color = if (isConnected) c.ok else c.fgDim
                 )
             }
         }
 
-        // Main Connection Card (Conduit style)
-        ConduitCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        // Hero Connection Card with subtle top radial glow when connected
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = c.surface,
+            border = BorderStroke(1.dp, if (isConnected) c.ok.copy(alpha = 0.4f) else c.line)
+        ) {
+            Column(
+                modifier = Modifier
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                (if (isConnected) c.ok else c.flow).copy(alpha = if (isConnected) 0.08f else 0.04f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onNavigateServers() },
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "当前出口节点",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.fgDim
-                    )
-                    Text(
-                        text = selectedNode?.name ?: "未选择节点（点击添加）",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (selectedNode != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ConduitPill(
-                                text = selectedNode.protocol.uppercase(),
-                                bgColor = c.flowWeak,
-                                fgColor = c.flowHi
-                            )
-                            ConduitPill(
-                                text = selectedNode.effectiveCore().label,
-                                bgColor = c.surface3,
-                                fgColor = c.fgDim
-                            )
-                            selectedNode.latencyMs?.let { ms ->
-                                ConduitPill(
-                                    text = "${ms} ms",
-                                    bgColor = if (ms < 200) c.okWeak else c.warnWeak,
-                                    fgColor = if (ms < 200) c.ok else c.warn
-                                )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onNavigateServers() },
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text("当前出口节点", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                        Text(
+                            text = selectedNode?.name ?: "未选择节点（点击添加）",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (selectedNode != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                detectRegionBadge(selectedNode.name)?.let { region ->
+                                    ConduitPill(region, c.surface3, c.fg)
+                                }
+                                ConduitPill(selectedNode.protocol.uppercase(), c.flowWeak, c.flowHi)
+                                ConduitPill(selectedNode.effectiveCore().label, c.surface3, c.fgDim)
+                                selectedNode.latencyMs?.let { ms ->
+                                    SignalBars(ms)
+                                    Text("${ms}ms", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                }
                             }
+                        }
+                    }
+
+                    // Breathing Halo Connect Button
+                    val btnBg = when (connState) {
+                        ConnectionState.CONNECTED -> c.err
+                        ConnectionState.ERROR -> c.warn
+                        else -> c.flow
+                    }
+                    val haloColor = when (connState) {
+                        ConnectionState.CONNECTED -> c.ok
+                        ConnectionState.ERROR -> c.warn
+                        else -> c.flow
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isConnected || connState == ConnectionState.CONNECTING) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .scale(haloScale)
+                                    .clip(CircleShape)
+                                    .background(haloColor.copy(alpha = 0.16f))
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(btnBg)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleVpn()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when (connState) {
+                                    ConnectionState.CONNECTED -> Icons.Rounded.Stop
+                                    ConnectionState.ERROR -> Icons.Rounded.PriorityHigh
+                                    else -> Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = "Toggle VPN",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
                 }
 
-                // Player-style circular toggle button matching FlowZX desktop
-                val btnBg = when (connState) {
-                    ConnectionState.CONNECTED -> c.err
-                    ConnectionState.ERROR -> c.warn
-                    else -> c.flow
-                }
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(btnBg)
-                        .clickable { onToggleVpn() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when (connState) {
-                            ConnectionState.CONNECTED -> Icons.Rounded.Stop
-                            ConnectionState.ERROR -> Icons.Rounded.PriorityHigh
-                            else -> Icons.Rounded.PlayArrow
-                        },
-                        contentDescription = "Toggle VPN",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                HorizontalDivider(color = c.hair)
+
+                // Proxy Mode Segmented Control
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("代理模式", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                    ConduitSegmentedControl(
+                        items = ProxyMode.entries,
+                        selected = settings.proxyMode,
+                        labelOf = { it.label },
+                        onSelect = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            repository.setProxyMode(it)
+                        }
                     )
+                    Text(settings.proxyMode.desc, fontSize = 11.sp, color = c.fgFaint)
                 }
-            }
-
-            HorizontalDivider(color = c.hair)
-
-            // Proxy Mode Segmented Control
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "代理模式",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.fgDim
-                )
-                ConduitSegmentedControl(
-                    items = ProxyMode.entries,
-                    selected = settings.proxyMode,
-                    labelOf = { it.label },
-                    onSelect = { repository.setProxyMode(it) }
-                )
-                Text(
-                    text = settings.proxyMode.desc,
-                    fontSize = 11.sp,
-                    color = c.fgFaint
-                )
             }
         }
 
-        // Traffic Telemetry Cards (--dn cyan / --up purple)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ConduitCard(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDownward,
-                        contentDescription = null,
-                        tint = c.dn,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text("下行速率", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
-                }
-                Text(
-                    text = formatSpeed(traffic.downSpeedBps),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.dn
-                )
-                Text(
-                    text = "总计 ${formatBytes(traffic.totalDownBytes)}",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.fgFaint
-                )
-            }
-
-            ConduitCard(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = null,
-                        tint = c.up,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text("上行速率", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
-                }
-                Text(
-                    text = formatSpeed(traffic.upSpeedBps),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.up
-                )
-                Text(
-                    text = "总计 ${formatBytes(traffic.totalUpBytes)}",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.fgFaint
-                )
-            }
-        }
-
-        // Runtime Summary
+        // Traffic Telemetry Card with Dual-Channel Sparkline
         ConduitCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("活跃连接", fontSize = 12.sp, color = c.fgDim)
-                Text(
-                    text = "${traffic.activeConnections}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.fg
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.ArrowDownward, null, tint = c.dn, modifier = Modifier.size(14.dp))
+                        Text("下行", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        text = formatSpeed(traffic.downSpeedBps),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.dn
+                    )
+                    Text("总计 ${formatBytes(traffic.totalDownBytes)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.ArrowUpward, null, tint = c.up, modifier = Modifier.size(14.dp))
+                        Text("上行", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        text = formatSpeed(traffic.upSpeedBps),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.up
+                    )
+                    Text("总计 ${formatBytes(traffic.totalUpBytes)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+
+            TrafficSparkline(
+                downHistory = traffic.downHistory,
+                upHistory = traffic.upHistory
+            )
+        }
+
+        // Runtime Summary
+        ConduitCard {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("活跃连接", fontSize = 12.sp, color = c.fgDim)
+                Text("${traffic.activeConnections}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.fg)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("已导入节点", fontSize = 12.sp, color = c.fgDim)
-                Text(
-                    text = "${servers.size}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.fg
-                )
+                Text("${servers.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.fg)
             }
         }
 

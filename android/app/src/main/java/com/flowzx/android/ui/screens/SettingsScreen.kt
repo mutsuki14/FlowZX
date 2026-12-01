@@ -3,6 +3,7 @@ package com.flowzx.android.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,12 +11,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -29,6 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,7 +88,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 1. 外观主题
         ConduitCard {
-            SectionTitle("外观主题")
+            SectionTitle("外观主题", Icons.Rounded.Palette)
             ConduitSegmentedControl(
                 items = ThemeMode.entries,
                 selected = settings.themeMode,
@@ -86,7 +99,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 2. DNS 设置（对齐 PC 版可自定义 DNS）
         ConduitCard {
-            SectionTitle("DNS 设置")
+            SectionTitle("DNS 设置", Icons.Rounded.Dns)
 
             SettingValueRow(
                 title = "远程 / 代理 DNS",
@@ -154,7 +167,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 3. TUN 与网络设置
         ConduitCard {
-            SectionTitle("TUN 与网络")
+            SectionTitle("TUN 与网络", Icons.Rounded.Router)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("TUN 协议栈", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
@@ -261,7 +274,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 4. 订阅与测速
         ConduitCard {
-            SectionTitle("订阅与测速")
+            SectionTitle("订阅与测速", Icons.Rounded.CloudDownload)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("订阅更新代理策略", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
@@ -330,7 +343,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 5. 内核与日志
         ConduitCard {
-            SectionTitle("内核与日志")
+            SectionTitle("内核与日志", Icons.Rounded.Memory)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("新建订阅默认优先内核", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
@@ -356,7 +369,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 6. 关于 & 重置
         ConduitCard {
-            SectionTitle("关于 FlowZX for Android")
+            SectionTitle("关于 FlowZX for Android", Icons.Rounded.Info)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("版本", fontSize = 13.sp, color = c.fgDim)
                 Text(
@@ -435,9 +448,23 @@ fun SettingsScreen(repository: FlowzxRepository) {
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+private fun SectionTitle(text: String, icon: ImageVector) {
     val c = LocalConduitColors.current
-    Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(c.flowWeak),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = c.flowHi, modifier = Modifier.size(15.dp))
+        }
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.fg)
+    }
 }
 
 @Composable

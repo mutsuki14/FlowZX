@@ -1,5 +1,7 @@
 package com.flowzx.android.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
@@ -7,6 +9,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -16,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -51,33 +55,46 @@ fun FlowzxNavHost(
     Scaffold(
         containerColor = c.bg,
         bottomBar = {
-            NavigationBar(
-                containerColor = c.surface,
-                contentColor = c.fg
-            ) {
-                FlowzxTab.entries.forEach { tab ->
-                    val selected = currentRoute == tab.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = c.flowHi,
-                            selectedTextColor = c.flowHi,
-                            indicatorColor = c.flowWeak,
-                            unselectedIconColor = c.fgFaint,
-                            unselectedTextColor = c.fgFaint
+            Column {
+                HorizontalDivider(color = c.hair)
+                NavigationBar(
+                    containerColor = c.surface,
+                    contentColor = c.fg
+                ) {
+                    FlowzxTab.entries.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.12f else 1.0f,
+                            label = "nav_icon_scale"
                         )
-                    )
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    tab.icon,
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale)
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = c.flowHi,
+                                selectedTextColor = c.flowHi,
+                                indicatorColor = c.flowWeak,
+                                unselectedIconColor = c.fgFaint,
+                                unselectedTextColor = c.fgFaint
+                            )
+                        )
+                    }
                 }
             }
         }

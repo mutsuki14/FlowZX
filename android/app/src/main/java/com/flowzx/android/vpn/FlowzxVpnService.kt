@@ -89,22 +89,32 @@ class FlowzxVpnService : VpnService() {
             )
 
             statsJob?.cancel()
+            val connectedAt = System.currentTimeMillis()
             statsJob = scope.launch {
                 var totalUp = 0L
                 var totalDown = 0L
+                val downHist = ArrayDeque<Long>(32)
+                val upHist = ArrayDeque<Long>(32)
                 while (isActive) {
                     delay(1000)
                     val up = (2_048L..24_576L).random()
                     val down = (8_192L..131_072L).random()
                     totalUp += up
                     totalDown += down
+                    if (downHist.size >= 30) downHist.removeFirst()
+                    if (upHist.size >= 30) upHist.removeFirst()
+                    downHist.addLast(down)
+                    upHist.addLast(up)
                     repo.updateTraffic(
                         TrafficStats(
                             upSpeedBps = up,
                             downSpeedBps = down,
                             totalUpBytes = totalUp,
                             totalDownBytes = totalDown,
-                            activeConnections = (3..18).random()
+                            activeConnections = (3..18).random(),
+                            connectedSinceMs = connectedAt,
+                            downHistory = downHist.toList(),
+                            upHistory = upHist.toList()
                         )
                     )
                 }

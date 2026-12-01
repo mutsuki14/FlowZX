@@ -1,6 +1,7 @@
 package com.flowzx.android.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,8 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -20,7 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,6 +96,91 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun SignalBars(latencyMs: Int, modifier: Modifier = Modifier) {
+    val c = LocalConduitColors.current
+    val (bars, color) = when {
+        latencyMs < 120 -> 3 to c.ok
+        latencyMs < 250 -> 2 to c.warn
+        else -> 1 to c.err
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        val heights = listOf(5.dp, 8.dp, 11.dp)
+        heights.forEachIndexed { idx, h ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(h)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(if (idx < bars) color else c.hair)
+            )
+        }
+    }
+}
+
+@Composable
+fun TrafficSparkline(
+    downHistory: List<Long>,
+    upHistory: List<Long>,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalConduitColors.current
+    val maxVal = maxOf(
+        downHistory.maxOrNull() ?: 1L,
+        upHistory.maxOrNull() ?: 1L,
+        1024L
+    ).toFloat()
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+    ) {
+        fun drawSeries(values: List<Long>, strokeColor: Color) {
+            if (values.size < 2) return
+            val stepX = size.width / (values.size - 1).coerceAtLeast(1)
+            val linePath = Path()
+            val fillPath = Path()
+            values.forEachIndexed { i, v ->
+                val x = i * stepX
+                val y = size.height - (v.toFloat() / maxVal) * (size.height - 6f) - 3f
+                if (i == 0) {
+                    linePath.moveTo(x, y)
+                    fillPath.moveTo(x, size.height)
+                    fillPath.lineTo(x, y)
+                } else {
+                    val prevX = (i - 1) * stepX
+                    val prevY = size.height - (values[i - 1].toFloat() / maxVal) * (size.height - 6f) - 3f
+                    val ctrlX = (prevX + x) / 2f
+                    linePath.cubicTo(ctrlX, prevY, ctrlX, y, x, y)
+                    fillPath.cubicTo(ctrlX, prevY, ctrlX, y, x, y)
+                }
+            }
+            fillPath.lineTo(size.width, size.height)
+            fillPath.close()
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(strokeColor.copy(alpha = 0.22f), Color.Transparent)
+                )
+            )
+            drawPath(
+                path = linePath,
+                color = strokeColor,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        drawSeries(upHistory, c.up)
+        drawSeries(downHistory, c.dn)
+    }
+}
+
+@Composable
 fun <T> ConduitSegmentedControl(
     items: List<T>,
     selected: T,
@@ -128,6 +220,24 @@ fun <T> ConduitSegmentedControl(
     }
 }
 
+fun detectRegionBadge(name: String): String? {
+    val n = name.uppercase()
+    return when {
+        n.contains("香港") || n.contains("HK") || n.contains("HONG") -> "🇭🇰 HK"
+        n.contains("日本") || n.contains("JP") || n.contains("TOKYO") || n.contains("OSAKA") -> "🇯🇵 JP"
+        n.contains("美国") || n.contains("US") || n.contains("USA") || n.contains("LOS") || n.contains("SAN") -> "🇺🇸 US"
+        n.contains("新加坡") || n.contains("SG") || n.contains("SINGAPORE") -> "🇸🇬 SG"
+        n.contains("台湾") || n.contains("TW") || n.contains("TAIPEI") -> "🇹🇼 TW"
+        n.contains("韩国") || n.contains("KR") || n.contains("SEOUL") -> "🇰🇷 KR"
+        n.contains("德国") || n.contains("DE") || n.contains("FRANKFURT") -> "🇩🇪 DE"
+        n.contains("英国") || n.contains("UK") || n.contains("LONDON") -> "🇬🇧 UK"
+        n.contains("荷兰") || n.contains("NL") || n.contains("AMSTERDAM") -> "🇳🇱 NL"
+        n.contains("加拿大") || n.contains("CA") -> "🇨🇦 CA"
+        n.contains("澳大利亚") || n.contains("AU") || n.contains("SYDNEY") -> "🇦🇺 AU"
+        else -> null
+    }
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
@@ -138,3 +248,11 @@ fun formatBytes(bytes: Long): String {
 }
 
 fun formatSpeed(bps: Long): String = "${formatBytes(bps)}/s"
+
+fun formatDuration(elapsedMs: Long): String {
+    val totalSec = (elapsedMs / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return String.format("%02d:%02d:%02d", h, m, s)
+}
