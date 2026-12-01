@@ -209,15 +209,98 @@ class FlowzxRepository(private val context: Context) {
         persist()
     }
 
+    suspend fun loadSettingsBlocking(): AppSettings {
+        val prefs = context.dataStore.data.first()
+        return prefs[KEY_SETTINGS]?.let { raw ->
+            runCatching { json.decodeFromString<AppSettings>(raw) }.getOrNull()
+        } ?: _settings.value
+    }
+
     fun toggleRule(ruleId: String) {
         _rules.value = _rules.value.map { if (it.id == ruleId) it.copy(enabled = !it.enabled) else it }
         persist()
     }
 
-    fun addRule(type: String, value: String, action: String) {
-        _rules.value = listOf(RoutingRule(type = type, value = value.trim(), action = action)) + _rules.value
-        appendLog("INFO", "Added rule: $type:$value -> $action")
+    fun addRule(
+        type: String,
+        value: String,
+        action: String,
+        targetServerId: String? = null,
+        note: String = ""
+    ) {
+        val rule = RoutingRule(
+            type = type,
+            value = value.trim(),
+            action = action,
+            targetServerId = if (action == "node") targetServerId else null,
+            note = note.trim()
+        )
+        _rules.value = listOf(rule) + _rules.value
+        appendLog("INFO", "Added rule: $type:${rule.value} -> $action")
         persist()
+    }
+
+    fun updateRule(updated: RoutingRule) {
+        _rules.value = _rules.value.map { if (it.id == updated.id) updated else it }
+        appendLog("INFO", "Updated rule: ${updated.type}:${updated.value} -> ${updated.action}")
+        persist()
+    }
+
+    fun deleteRule(ruleId: String) {
+        _rules.value = _rules.value.filterNot { it.id == ruleId }
+        persist()
+    }
+
+    fun moveRule(ruleId: String, delta: Int) {
+        val list = _rules.value.toMutableList()
+        val idx = list.indexOfFirst { it.id == ruleId }
+        if (idx < 0) return
+        val target = (idx + delta).coerceIn(0, list.lastIndex)
+        if (target == idx) return
+        val item = list.removeAt(idx)
+        list.add(target, item)
+        _rules.value = list
+        persist()
+    }
+
+    fun addPresetRules(presets: List<RoutingRule>): Int {
+        val existingKeys = _rules.value.map { "${it.type}:${it.value.lowercase()}" }.toSet()
+        val toAdd = presets.filter { "${it.type}:${it.value.lowercase()}" !in existingKeys }
+        if (toAdd.isNotEmpty()) {
+            _rules.value = toAdd + _rules.value
+            appendLog("INFO", "Added ${toAdd.size} preset rules")
+            persist()
+        }
+        return toAdd.size
+    }
+
+    /**
+     * Evaluate top-down rule match for a given domain, IP, or Android package name.
+     * Returns matched RoutingRule or null (falls back to finalRoute).
+     */
+    fun matchRule(query: String): RoutingRule? {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return null
+        for (rule in _rules.value) {
+            if (!rule.enabled) continue
+            val v = rule.value.trim().lowercase()
+            val hit = when (rule.type) {
+                "domain" -> q == v
+                "domain_suffix" -> q == v || q.endsWith(".$v")
+                "domain_keyword" -> q.contains(v)
+                "domain_regex" -> runCatching { Regex(rule.value, RegexOption.IGNORE_CASE).containsMatchIn(query) }.getOrDefault(false)
+                "ip_cidr" -> q == v.substringBefore("/") || q.startsWith(v.substringBefore("/").substringBeforeLast(".") + ".")
+                "package_name" -> q == v
+                "geosite" -> (v == "cn" && (q.endsWith(".cn") || q.contains("baidu") || q.contains("qq.com") || q.contains("taobao"))) ||
+                    (v == "openai" && (q.contains("openai") || q.contains("chatgpt"))) ||
+                    (v == "youtube" && (q.contains("youtube") || q.contains("googlevideo"))) ||
+                    (v == "category-ads-all" && (q.contains("ads.") || q.contains("doubleclick")))
+                "geoip" -> (v == "private" && (q.startsWith("192.168.") || q.startsWith("10.") || q.startsWith("127.")))
+                else -> false
+            }
+            if (hit) return rule
+        }
+        return null
     }
 
     suspend fun testAllLatencies() = withContext(Dispatchers.IO) {

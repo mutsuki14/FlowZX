@@ -75,11 +75,29 @@ data class ServerNode(
 }
 
 @Serializable
+enum class RuleType(val key: String, val label: String, val hint: String) {
+    DOMAIN("domain", "精确域名", "例如 api.openai.com"),
+    DOMAIN_SUFFIX("domain_suffix", "域名后缀", "例如 openai.com"),
+    DOMAIN_KEYWORD("domain_keyword", "域名关键词", "例如 google"),
+    DOMAIN_REGEX("domain_regex", "域名正则", "例如 ^.*\\.openai\\.com$"),
+    IP_CIDR("ip_cidr", "IP / CIDR", "例如 192.168.0.0/16"),
+    GEOSITE("geosite", "GeoSite 规则集", "例如 openai / cn / youtube"),
+    GEOIP("geoip", "GeoIP 规则集", "例如 cn / private / us"),
+    PACKAGE_NAME("package_name", "应用包名", "例如 com.tencent.mm");
+
+    companion object {
+        fun fromKey(key: String): RuleType = entries.find { it.key == key } ?: DOMAIN_SUFFIX
+    }
+}
+
+@Serializable
 data class RoutingRule(
     val id: String = UUID.randomUUID().toString(),
-    val type: String, // domain_suffix, ip_cidr, geosite, geoip
+    val type: String, // RuleType.key
     val value: String,
-    val action: String, // proxy, direct, reject
+    val action: String, // proxy, direct, reject, node
+    val targetServerId: String? = null, // used when action == "node"
+    val note: String = "",
     val enabled: Boolean = true
 )
 
@@ -135,8 +153,11 @@ data class AppSettings(
     val mixedPort: Int = 7890,
     val allowLan: Boolean = false,
     val perAppProxyEnabled: Boolean = false,
+    val autoStartOnBoot: Boolean = false,
     val bypassLan: Boolean = true,
     val ipv6Enabled: Boolean = false,
+    // Routing Fallback
+    val finalRoute: String = "proxy", // proxy | direct
     // Subscription & SpeedTest
     val subProxyPolicy: SubProxyPolicy = SubProxyPolicy.FOLLOW,
     val defaultUserAgent: String = "FlowZX-Android/4.8.0",

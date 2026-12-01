@@ -220,6 +220,16 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
+                title = "开机自启 VPN",
+                subtitle = "手机开机完成后自动连接 FlowZX（需已授予 VPN 权限）",
+                checked = settings.autoStartOnBoot,
+                onCheckedChange = { enabled ->
+                    repository.updateSettings { it.copy(autoStartOnBoot = enabled) }
+                }
+            )
+            HorizontalDivider(color = c.hair)
+
+            SettingToggleRow(
                 title = "分应用代理 (Per-App VPN)",
                 subtitle = "仅代理或绕过指定 Android 应用",
                 checked = settings.perAppProxyEnabled,
