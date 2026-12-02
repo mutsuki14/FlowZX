@@ -290,8 +290,10 @@ describe('deriveLatencyBadge §16 reason（path-aware / not-in-pool）', () => {
   });
 
   it('普通节点 + notInPool + 有值 → value（拿到真值即不再标 not-in-pool）', () => {
-    expect(
-      deriveLatencyBadge(input({ notInPool: true, latency: 42, testedAt: NOW }))
-    ).toEqual({ kind: 'value', latency: 42, stale: false });
+    expect(deriveLatencyBadge(input({ notInPool: true, latency: 42, testedAt: NOW }))).toEqual({
+      kind: 'value',
+      latency: 42,
+      stale: false,
+    });
   });
 });

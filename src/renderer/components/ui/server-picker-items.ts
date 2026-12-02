@@ -158,7 +158,8 @@ export function buildServerPickerModel(opts: BuildServerPickerModelOptions): {
       latency: latencyMap[s.id],
       // 不可测节点：未点过全量测速时 latencyNA=false（显「—」同未测，口径同步）；点过才 true（显「不支持测速」）。
       // §16.1 path-aware：TS-exit 仅主核池可用（badge.proxyRunning）时可测；badge 缺省（规则/分流页）→ proxyRunning=false。
-      latencyNA: !isSpeedTestable(s, { mainCorePool: badge?.proxyRunning ?? false }) && speedTestAttempted,
+      latencyNA:
+        !isSpeedTestable(s, { mainCorePool: badge?.proxyRunning ?? false }) && speedTestAttempted,
       // 异常态文案（仅传 badge 时）：出口无效/未登录 → warn 文案压过延迟。这两 kind 时间无关，statusLabelFor 内 now:0 无害。
       statusLabel: badge ? statusLabelFor(s, latencyMap[s.id], badge) : undefined,
       groupId: multi ? g.id : undefined,

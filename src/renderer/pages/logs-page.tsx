@@ -61,11 +61,7 @@ export function LogsPage() {
 
       {/* flex-fill 填至底部状态栏（对齐连接页 conns-card 风格）：wrapper 设为 flex-col + flex-1，使 conduit
           `.log-viewer{flex:1}` 生效撑满（非 flex 父级下会塌成内容高 → 之前的留白根因）。内部 .lv-stream 滚动。 */}
-      <RealTimeLogs
-        heightClass="flex min-h-0 flex-1 flex-col"
-        initialLimit={200}
-        maxBuffer={500}
-      />
+      <RealTimeLogs heightClass="flex min-h-0 flex-1 flex-col" initialLimit={200} maxBuffer={500} />
     </section>
   );
 }

@@ -510,14 +510,15 @@ export class WindowsSystemDns extends SystemDnsBase {
     //   的解析器——那是行为变化，不是性能优化，故 Promise.all 后按 ifaces 原序合并。
     const ifaces = await this.listTargets();
     const perIface = await Promise.all(
-      ifaces.map((iface) =>
-        execFileAsync(
-          this.netshExe,
-          ['interface', 'ipv4', 'show', 'dnsservers', `name=${iface}`],
-          { timeout: DNS_CMD_TIMEOUT_MS }
-        )
-          .then(({ stdout }) => extractIpv4s(String(stdout)))
-          .catch((): string[] => []) // 单接口读失败跳过
+      ifaces.map(
+        (iface) =>
+          execFileAsync(
+            this.netshExe,
+            ['interface', 'ipv4', 'show', 'dnsservers', `name=${iface}`],
+            { timeout: DNS_CMD_TIMEOUT_MS }
+          )
+            .then(({ stdout }) => extractIpv4s(String(stdout)))
+            .catch((): string[] => []) // 单接口读失败跳过
       )
     );
     const all: string[] = [];

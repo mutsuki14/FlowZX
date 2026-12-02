@@ -706,7 +706,8 @@ describe('whenIdle', () => {
       isRunning: () => true,
       onProgress: jest.fn(),
       onInvalidated: jest.fn(),
-      transport: (() => new Promise<UnlockResponse>(() => {})) as unknown as UnlockServiceDeps['transport'], // 永不 resolve
+      transport: (() =>
+        new Promise<UnlockResponse>(() => {})) as unknown as UnlockServiceDeps['transport'], // 永不 resolve
       now: () => 1_000_000,
     });
     void svc.run(false); // 起一轮 → 卡在就绪门 egress 探测（transport 永挂）→ inflight 不结束
@@ -732,7 +733,9 @@ describe('partial-timeout warm 补测', () => {
       responder: (url) => {
         if (url === GEMINI.homeUrl) {
           g++;
-          return g <= 3 ? res({ status: 0, error: 'x' }) : res({ status: 200, body: GEMINI.availableMarker });
+          return g <= 3
+            ? res({ status: 0, error: 'x' })
+            : res({ status: 200, body: GEMINI.availableMarker });
         }
         return okBody(url);
       },
@@ -833,7 +836,9 @@ describe('F-B 出口归属 bracket + F-A settled 门控', () => {
     // 每次探测 A/B 交替：每轮就绪门(奇=A)、bracket(偶=B) 恒不符。
     const h = build({
       egress: () =>
-        ++ec % 2 === 1 ? res({ body: 'ip=1.1.1.1\nloc=A\n' }) : res({ body: 'ip=2.2.2.2\nloc=B\n' }),
+        ++ec % 2 === 1
+          ? res({ body: 'ip=1.1.1.1\nloc=A\n' })
+          : res({ body: 'ip=2.2.2.2\nloc=B\n' }),
     });
     await h.svc.run(); // 第1次不符 → streak=1 → invalidate
     const snap2 = await h.svc.run(); // 第2次不符 → streak=2 → lowConfidence 落定
@@ -862,7 +867,9 @@ describe('F-B 出口归属 bracket + F-A settled 门控', () => {
       responder: (url) => (url === GEMINI.homeUrl ? res({ status: 0, error: 'x' }) : okBody(url)),
     });
     const p = h.svc.run();
-    await jest.advanceTimersByTimeAsync(SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100);
+    await jest.advanceTimersByTimeAsync(
+      SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100
+    );
     await p;
     const checking = h.onProgress.mock.calls.filter((c) => c[0].result.status === 'checking');
     expect(checking).toHaveLength(0); // 受限 → settle-retry 整段跳过 → 无补测 spinner
@@ -882,7 +889,9 @@ describe('F-B 出口归属 bracket + F-A settled 门控', () => {
       },
     });
     const p = h.svc.run();
-    await jest.advanceTimersByTimeAsync(SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100);
+    await jest.advanceTimersByTimeAsync(
+      SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100
+    );
     await p;
     const gAfter = g;
     await jest.advanceTimersByTimeAsync(RECHECK_DELAY_MS + 100); // 补测本应在此触发
@@ -896,7 +905,9 @@ describe('F-B 出口归属 bracket + F-A settled 门控', () => {
       responder: () => res({ status: 0, error: 'x' }), // 全 timeout
     });
     const p = h.svc.run();
-    await jest.advanceTimersByTimeAsync(SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100);
+    await jest.advanceTimersByTimeAsync(
+      SETTLE_RETRY_BACKOFF_MS * (SETTLE_RETRY_MAX_ROUNDS + 1) + 100
+    );
     const snap = await p;
     expect(snap.lowConfidence).toBe(true); // region 缺失 → 非受限 → 全超仍走 lowConfidence
   });

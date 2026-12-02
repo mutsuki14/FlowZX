@@ -165,19 +165,19 @@ function App() {
       >
         <PrivacyOverlay />
         <MainLayout
-        currentView={currentView}
-        onViewChange={setCurrentView}
-        settingsSection={settingsSection}
-        onSettingsSectionChange={setSettingsSection}
-      >
-        {currentView === 'home' && <HomePage />}
-        {currentView === 'logs' && <LogsPage />}
-        {currentView === 'connections' && <ConnectionsPage />}
-        {currentView === 'server' && <ServerPage />}
-        {currentView === 'appPolicy' && <AppPolicyPage />}
-        {currentView === 'ruleResources' && <RuleResourcesPage />}
-        {currentView === 'rules' && <RulesPage />}
-        {currentView === 'settings' && <SettingsPage activeSection={settingsSection} />}
+          currentView={currentView}
+          onViewChange={setCurrentView}
+          settingsSection={settingsSection}
+          onSettingsSectionChange={setSettingsSection}
+        >
+          {currentView === 'home' && <HomePage />}
+          {currentView === 'logs' && <LogsPage />}
+          {currentView === 'connections' && <ConnectionsPage />}
+          {currentView === 'server' && <ServerPage />}
+          {currentView === 'appPolicy' && <AppPolicyPage />}
+          {currentView === 'ruleResources' && <RuleResourcesPage />}
+          {currentView === 'rules' && <RulesPage />}
+          {currentView === 'settings' && <SettingsPage activeSection={settingsSection} />}
         </MainLayout>
         <Toaster position="top-right" closeButton visibleToasts={4} />
       </TooltipProvider>

@@ -26,9 +26,25 @@ object XrayConfigBuilder {
     fun build(
         node: ServerNode?,
         settings: AppSettings,
-        rules: List<RoutingRule>
+        rules: List<RoutingRule>,
+        allServers: List<ServerNode> = emptyList()
     ): String {
-        val proxyOutbound = node?.let { buildProxyOutbound(it) }
+        val proxyOutbound = node?.let { buildProxyOutbound(it, "proxy") }
+        val serverById = allServers.associateBy { it.id }
+        val extraOutbounds = mutableListOf<JsonObject>()
+        val extraOutboundTags = mutableSetOf<String>()
+        if (settings.proxyMode == ProxyMode.RULE) {
+            for (rule in rules) {
+                if (!rule.enabled || rule.action != "node") continue
+                val targetId = rule.targetServerId ?: continue
+                val tag = "node-$targetId"
+                if (tag in extraOutboundTags) continue
+                val targetNode = serverById[targetId] ?: continue
+                val ob = buildProxyOutbound(targetNode, tag) ?: continue
+                extraOutbounds.add(ob)
+                extraOutboundTags.add(tag)
+            }
+        }
 
         val root = buildJsonObject {
             put("log", buildJsonObject {
@@ -97,6 +113,7 @@ object XrayConfigBuilder {
                     if (proxyOutbound != null) add(proxyOutbound)
                 } else {
                     add(proxyOutbound)
+                    for (ob in extraOutbounds) add(ob)
                     add(buildDirectOutbound("direct"))
                 }
                 add(buildJsonObject {
@@ -104,7 +121,7 @@ object XrayConfigBuilder {
                     put("protocol", "blackhole")
                 })
             })
-            put("routing", buildRouting(settings, rules, proxyOutbound != null))
+            put("routing", buildRouting(settings, rules, proxyOutbound != null, extraOutboundTags))
         }
         return root.toString()
     }
@@ -120,7 +137,8 @@ object XrayConfigBuilder {
     private fun buildRouting(
         settings: AppSettings,
         rules: List<RoutingRule>,
-        hasProxy: Boolean
+        hasProxy: Boolean,
+        extraOutboundTags: Set<String>
     ): JsonObject {
         val defaultTag = when {
             !hasProxy || settings.proxyMode == ProxyMode.DIRECT -> "direct"
@@ -155,6 +173,11 @@ object XrayConfigBuilder {
                         val outTag = when (rule.action) {
                             "direct" -> "direct"
                             "reject" -> "block"
+                            "node" -> {
+                                val candidate = rule.targetServerId?.let { "node-$it" }
+                                if (candidate != null && candidate in extraOutboundTags) candidate
+                                else if (hasProxy) "proxy" else "direct"
+                            }
                             else -> if (hasProxy) "proxy" else "direct"
                         }
                         val v = rule.value.trim()
@@ -193,18 +216,18 @@ object XrayConfigBuilder {
         put("outboundTag", outTag)
     }
 
-    private fun buildProxyOutbound(node: ServerNode): JsonObject? {
+    private fun buildProxyOutbound(node: ServerNode, tag: String = "proxy"): JsonObject? {
         val raw = node.rawUri.trim()
         return when (node.protocol.lowercase()) {
-            "vless" -> buildVlessOutbound(node, raw)
-            "vmess" -> buildVmessOutbound(node, raw)
-            "trojan" -> buildTrojanOutbound(node, raw)
-            "shadowsocks" -> buildShadowsocksOutbound(node, raw)
+            "vless" -> buildVlessOutbound(node, raw, tag)
+            "vmess" -> buildVmessOutbound(node, raw, tag)
+            "trojan" -> buildTrojanOutbound(node, raw, tag)
+            "shadowsocks" -> buildShadowsocksOutbound(node, raw, tag)
             else -> null
         }
     }
 
-    private fun buildVlessOutbound(node: ServerNode, raw: String): JsonObject {
+    private fun buildVlessOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
         val uri = runCatching { Uri.parse(raw) }.getOrNull()
         val uuid = uri?.userInfo?.substringBefore(":") ?: ""
         val encryption = uri?.getQueryParameter("encryption")?.ifBlank { "none" } ?: "none"
@@ -212,7 +235,7 @@ object XrayConfigBuilder {
         val stream = buildStreamSettings(uri, node.network, node.security, node.address)
 
         return buildJsonObject {
-            put("tag", "proxy")
+            put("tag", tag)
             put("protocol", "vless")
             put("settings", buildJsonObject {
                 put("vnext", buildJsonArray {
@@ -233,14 +256,14 @@ object XrayConfigBuilder {
         }
     }
 
-    private fun buildTrojanOutbound(node: ServerNode, raw: String): JsonObject {
+    private fun buildTrojanOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
         val uri = runCatching { Uri.parse(raw) }.getOrNull()
         val password = uri?.userInfo?.let { URLDecoder.decode(it, "UTF-8") } ?: ""
         val security = uri?.getQueryParameter("security")?.ifBlank { "tls" } ?: "tls"
         val stream = buildStreamSettings(uri, node.network, security, node.address)
 
         return buildJsonObject {
-            put("tag", "proxy")
+            put("tag", tag)
             put("protocol", "trojan")
             put("settings", buildJsonObject {
                 put("servers", buildJsonArray {
@@ -255,7 +278,7 @@ object XrayConfigBuilder {
         }
     }
 
-    private fun buildVmessOutbound(node: ServerNode, raw: String): JsonObject {
+    private fun buildVmessOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
         val obj = runCatching {
             val b64 = raw.removePrefix("vmess://").trim()
             val decoded = String(Base64.decode(b64, Base64.DEFAULT))
@@ -273,7 +296,7 @@ object XrayConfigBuilder {
         val path = obj?.get("path")?.jsonPrimitive?.content ?: "/"
 
         return buildJsonObject {
-            put("tag", "proxy")
+            put("tag", tag)
             put("protocol", "vmess")
             put("settings", buildJsonObject {
                 put("vnext", buildJsonArray {
@@ -310,7 +333,7 @@ object XrayConfigBuilder {
         }
     }
 
-    private fun buildShadowsocksOutbound(node: ServerNode, raw: String): JsonObject {
+    private fun buildShadowsocksOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
         val uri = runCatching { Uri.parse(raw) }.getOrNull()
         val userInfo = uri?.userInfo ?: ""
         val decoded = if (userInfo.contains(":")) {
@@ -323,7 +346,7 @@ object XrayConfigBuilder {
         val password = decoded.substringAfter(":", "")
 
         return buildJsonObject {
-            put("tag", "proxy")
+            put("tag", tag)
             put("protocol", "shadowsocks")
             put("settings", buildJsonObject {
                 put("servers", buildJsonArray {

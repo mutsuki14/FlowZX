@@ -115,7 +115,7 @@ class FlowzxVpnService : VpnService() {
                 }
                 tunInterface = pfd
 
-                val configJson = XrayConfigBuilder.build(selected, settings, rules)
+                val configJson = XrayConfigBuilder.build(selected, settings, rules, repo.servers.value)
                 repo.appendLog(
                     "INFO",
                     "Starting Xray-core ${Libv2ray.checkVersionX()} (node=${selected?.name ?: "Direct"}, mode=${settings.proxyMode.label})"
