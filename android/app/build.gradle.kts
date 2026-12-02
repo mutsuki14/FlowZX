@@ -13,8 +13,8 @@ android {
         applicationId = "com.flowzx.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40800
-        versionName = "4.8.0"
+        versionCode = 40900
+        versionName = "4.9.0"
 
         vectorDrawables {
             useSupportLibrary = true
