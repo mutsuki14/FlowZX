@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 object ProtocolParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -18,22 +19,28 @@ object ProtocolParser {
         preferredCore: PreferredCore
     ): List<ServerNode> {
         val trimmed = rawBody.trim()
-        val decoded = if (trimmed.contains("://")) {
-            trimmed
+        val parsed = if (trimmed.contains("proxies:") && !trimmed.startsWith("vmess://")) {
+            parseClashYaml(trimmed, subscriptionId)
         } else {
-            runCatching {
-                String(Base64.decode(trimmed.replace("\n", "").replace("\r", ""), Base64.DEFAULT))
-            }.getOrDefault(trimmed)
+            val decoded = if (trimmed.contains("://")) {
+                trimmed
+            } else {
+                runCatching {
+                    String(Base64.decode(trimmed.replace("\n", "").replace("\r", ""), Base64.DEFAULT))
+                }.getOrDefault(trimmed)
+            }
+            parseBatchUris(decoded, subscriptionId)
         }
+        return applyPreferredCore(parsed, preferredCore)
+    }
 
-        val parsed = decoded
+    fun parseBatchUris(text: String, subscriptionId: String? = null): List<ServerNode> {
+        return text
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .mapNotNull { parseUri(it, subscriptionId) }
             .toList()
-
-        return applyPreferredCore(parsed, preferredCore)
     }
 
     fun applyPreferredCore(
@@ -44,6 +51,105 @@ object ProtocolParser {
         return nodes.map { node ->
             if (node.canUseXrayCore()) node.copy(useXrayCore = true) else node
         }
+    }
+
+    /**
+     * Lightweight Clash YAML `proxies:` block parser (handles standard list items and inline `{...}` maps).
+     */
+    private fun parseClashYaml(yaml: String, subscriptionId: String): List<ServerNode> {
+        val result = mutableListOf<ServerNode>()
+        val lines = yaml.lines()
+        var inProxies = false
+        var current = mutableMapOf<String, String>()
+
+        fun flushCurrent() {
+            if (current.isEmpty()) return
+            val type = (current["type"] ?: "").lowercase()
+            val name = current["name"]?.trim('"', '\'') ?: ""
+            val server = current["server"]?.trim('"', '\'') ?: ""
+            val port = current["port"]?.toIntOrNull() ?: 443
+            if (server.isNotBlank() && type.isNotBlank()) {
+                val protocol = when (type) {
+                    "ss" -> "shadowsocks"
+                    "hy2" -> "hysteria2"
+                    else -> type
+                }
+                val network = (current["network"] ?: "tcp").lowercase()
+                val tls = current["tls"]?.equals("true", true) == true
+                val sni = current["servername"] ?: current["sni"] ?: server
+                val uuid = current["uuid"] ?: ""
+                val password = current["password"] ?: ""
+                val cipher = current["cipher"] ?: "aes-256-gcm"
+                val rawUri = when (protocol) {
+                    "vless" -> "vless://$uuid@$server:$port?type=$network&security=${if (tls) "tls" else "none"}&sni=$sni#${URLEncoder.encode(name.ifBlank { server }, "UTF-8")}"
+                    "trojan" -> "trojan://${URLEncoder.encode(password, "UTF-8")}@$server:$port?type=$network&security=tls&sni=$sni#${URLEncoder.encode(name.ifBlank { server }, "UTF-8")}"
+                    "shadowsocks" -> {
+                        val b64 = Base64.encodeToString("$cipher:$password".toByteArray(), Base64.NO_WRAP)
+                        "ss://$b64@$server:$port#${URLEncoder.encode(name.ifBlank { server }, "UTF-8")}"
+                    }
+                    else -> "$protocol://$server:$port#${URLEncoder.encode(name.ifBlank { server }, "UTF-8")}"
+                }
+                result.add(
+                    ServerNode(
+                        name = name.ifBlank { "$server:$port" },
+                        protocol = protocol,
+                        address = server,
+                        port = port,
+                        subscriptionId = subscriptionId,
+                        network = network,
+                        security = if (tls) "tls" else "",
+                        rawUri = rawUri
+                    )
+                )
+            }
+            current = mutableMapOf()
+        }
+
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (!rawLine.startsWith(" ") && !rawLine.startsWith("\t") && !rawLine.startsWith("-")) {
+                if (trimmed.startsWith("proxies:")) {
+                    inProxies = true
+                    continue
+                } else if (inProxies) {
+                    flushCurrent()
+                    break
+                }
+            }
+            if (!inProxies) continue
+
+            if (trimmed.startsWith("- {") && trimmed.endsWith("}")) {
+                flushCurrent()
+                val inner = trimmed.removePrefix("- {").removeSuffix("}")
+                inner.split(",").forEach { pair ->
+                    val idx = pair.indexOf(':')
+                    if (idx > 0) {
+                        val k = pair.substring(0, idx).trim().lowercase()
+                        val v = pair.substring(idx + 1).trim().trim('"', '\'')
+                        current[k] = v
+                    }
+                }
+                flushCurrent()
+            } else if (trimmed.startsWith("- ")) {
+                flushCurrent()
+                val kv = trimmed.removePrefix("- ").trim()
+                val idx = kv.indexOf(':')
+                if (idx > 0) {
+                    current[kv.substring(0, idx).trim().lowercase()] =
+                        kv.substring(idx + 1).trim().trim('"', '\'')
+                }
+            } else {
+                val idx = trimmed.indexOf(':')
+                if (idx > 0) {
+                    val k = trimmed.substring(0, idx).trim().lowercase()
+                    val v = trimmed.substring(idx + 1).trim().trim('"', '\'')
+                    if (v.isNotEmpty()) current[k] = v
+                }
+            }
+        }
+        flushCurrent()
+        return result
     }
 
     fun parseUri(uriStr: String, subscriptionId: String? = null): ServerNode? {

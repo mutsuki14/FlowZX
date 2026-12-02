@@ -33,6 +33,14 @@ enum class ThemeMode(val label: String) {
 }
 
 @Serializable
+data class SubscriptionUserInfo(
+    val upload: Long = 0L,
+    val download: Long = 0L,
+    val total: Long = 0L,
+    val expire: Long = 0L
+)
+
+@Serializable
 data class SubscriptionItem(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -41,7 +49,8 @@ data class SubscriptionItem(
     val autoUpdate: Boolean = false,
     val userAgent: String = "",
     val lastUpdated: Long = System.currentTimeMillis(),
-    val nodeCount: Int = 0
+    val nodeCount: Int = 0,
+    val userInfo: SubscriptionUserInfo? = null
 )
 
 @Serializable
@@ -55,6 +64,7 @@ data class ServerNode(
     val network: String = "tcp",
     val security: String = "",
     val useXrayCore: Boolean = false,
+    val pinned: Boolean = false,
     val latencyMs: Int? = null,
     val rawUri: String = ""
 ) {

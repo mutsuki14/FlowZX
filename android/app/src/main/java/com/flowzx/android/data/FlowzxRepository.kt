@@ -12,17 +12,24 @@ import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.RoutingRule
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.model.SubscriptionItem
+import com.flowzx.android.model.SubscriptionUserInfo
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.model.TrafficStats
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.HttpURLConnection
@@ -166,8 +173,12 @@ class FlowzxRepository(private val context: Context) {
                 preferredCore = preferredCore,
                 userAgent = userAgent.trim()
             )
-            val nodes = fetchSubscriptionNodes(sub)
-            val savedSub = sub.copy(nodeCount = nodes.size, lastUpdated = System.currentTimeMillis())
+            val (nodes, userInfo) = fetchSubscriptionNodes(sub)
+            val savedSub = sub.copy(
+                nodeCount = nodes.size,
+                lastUpdated = System.currentTimeMillis(),
+                userInfo = userInfo
+            )
             _subscriptions.value = _subscriptions.value + savedSub
             _servers.value = _servers.value + nodes
             if (_selectedServerId.value == null && nodes.isNotEmpty()) {
@@ -182,6 +193,65 @@ class FlowzxRepository(private val context: Context) {
         }
     }
 
+    suspend fun refreshSubscription(subId: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sub = _subscriptions.value.find { it.id == subId } ?: error("Subscription not found")
+            val (nodes, userInfo) = fetchSubscriptionNodes(sub)
+            val others = _servers.value.filterNot { it.subscriptionId == subId }
+            _servers.value = others + nodes
+            _subscriptions.value = _subscriptions.value.map {
+                if (it.id == subId) it.copy(
+                    nodeCount = nodes.size,
+                    lastUpdated = System.currentTimeMillis(),
+                    userInfo = userInfo ?: it.userInfo
+                ) else it
+            }
+            if (_servers.value.none { it.id == _selectedServerId.value }) {
+                _selectedServerId.value = _servers.value.firstOrNull()?.id
+            }
+            appendLog("INFO", "Refreshed '${sub.name}': ${nodes.size} nodes")
+            persist()
+            nodes.size
+        }
+    }
+
+    suspend fun refreshAllSubscriptions(): Int = withContext(Dispatchers.IO) {
+        var total = 0
+        for (sub in _subscriptions.value) {
+            refreshSubscription(sub.id).onSuccess { total += it }
+        }
+        total
+    }
+
+    fun updateSubscription(
+        subId: String,
+        name: String,
+        url: String,
+        preferredCore: PreferredCore,
+        userAgent: String
+    ) {
+        val prev = _subscriptions.value.find { it.id == subId } ?: return
+        _subscriptions.value = _subscriptions.value.map {
+            if (it.id == subId) it.copy(
+                name = name.trim(),
+                url = url.trim(),
+                preferredCore = preferredCore,
+                userAgent = userAgent.trim()
+            ) else it
+        }
+        if (prev.preferredCore != preferredCore) {
+            val wantXray = preferredCore == PreferredCore.XRAY
+            _servers.value = _servers.value.map { node ->
+                if (node.subscriptionId != subId) node
+                else if (wantXray && node.canUseXrayCore()) node.copy(useXrayCore = true)
+                else if (!wantXray) node.copy(useXrayCore = false)
+                else node
+            }
+        }
+        appendLog("INFO", "Updated subscription '$name' (preferred=${preferredCore.label})")
+        persist()
+    }
+
     fun deleteSubscription(subId: String) {
         _subscriptions.value = _subscriptions.value.filterNot { it.id == subId }
         _servers.value = _servers.value.filterNot { it.subscriptionId == subId }
@@ -192,13 +262,61 @@ class FlowzxRepository(private val context: Context) {
         persist()
     }
 
-    fun importShareUri(uri: String): Boolean {
-        val node = ProtocolParser.parseUri(uri.trim()) ?: return false
-        _servers.value = _servers.value + node
-        if (_selectedServerId.value == null) _selectedServerId.value = node.id
-        appendLog("INFO", "Imported node: ${node.name} (${node.protocol})")
+    fun importBatchUris(text: String): Int {
+        val nodes = ProtocolParser.parseBatchUris(text)
+        if (nodes.isEmpty()) return 0
+        _servers.value = _servers.value + nodes
+        if (_selectedServerId.value == null) _selectedServerId.value = nodes.first().id
+        appendLog("INFO", "Imported ${nodes.size} nodes from share URIs")
         persist()
-        return true
+        return nodes.size
+    }
+
+    fun togglePinServer(serverId: String) {
+        _servers.value = _servers.value.map {
+            if (it.id == serverId) it.copy(pinned = !it.pinned) else it
+        }
+        persist()
+    }
+
+    fun renameServer(serverId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        _servers.value = _servers.value.map {
+            if (it.id == serverId) it.copy(name = trimmed) else it
+        }
+        persist()
+    }
+
+    fun toggleServerCore(serverId: String) {
+        _servers.value = _servers.value.map { node ->
+            if (node.id == serverId && node.canUseXrayCore()) {
+                node.copy(useXrayCore = !node.useXrayCore)
+            } else node
+        }
+        persist()
+    }
+
+    fun selectFastestServer(): ServerNode? {
+        val fastest = _servers.value
+            .filter { it.latencyMs != null && it.latencyMs > 0 }
+            .minByOrNull { it.latencyMs!! } ?: return null
+        selectServer(fastest.id)
+        return fastest
+    }
+
+    fun clearUnreachableServers(): Int {
+        val before = _servers.value.size
+        _servers.value = _servers.value.filter { it.latencyMs != null && it.latencyMs > 0 }
+        val removed = before - _servers.value.size
+        if (removed > 0) {
+            if (_servers.value.none { it.id == _selectedServerId.value }) {
+                _selectedServerId.value = _servers.value.firstOrNull()?.id
+            }
+            appendLog("INFO", "Cleared $removed unreachable nodes")
+            persist()
+        }
+        return removed
     }
 
     fun deleteServer(serverId: String) {
@@ -303,16 +421,34 @@ class FlowzxRepository(private val context: Context) {
         return null
     }
 
-    suspend fun testAllLatencies() = withContext(Dispatchers.IO) {
-        appendLog("INFO", "Testing TCP latency for ${_servers.value.size} nodes...")
-        val updated = _servers.value.map { node ->
-            val ms = measureTcpPing(node.address, node.port)
-            node.copy(latencyMs = ms)
-        }
-        _servers.value = updated
+    suspend fun testSingleLatency(serverId: String) = withContext(Dispatchers.IO) {
+        val target = _servers.value.find { it.id == serverId } ?: return@withContext
+        val ms = measureTcpPing(target.address, target.port)
+        _servers.value = _servers.value.map { if (it.id == serverId) it.copy(latencyMs = ms) else it }
         persist()
-        appendLog("INFO", "Latency test finished")
     }
+
+    suspend fun testAllLatencies(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) =
+        withContext(Dispatchers.IO) {
+            val list = _servers.value
+            val total = list.size
+            if (total == 0) return@withContext
+            appendLog("INFO", "Testing TCP latency concurrently for $total nodes...")
+            val sem = Semaphore(12)
+            val doneCount = AtomicInteger(0)
+            val updated = coroutineScope {
+                list.map { node ->
+                    async {
+                        val ms = sem.withPermit { measureTcpPing(node.address, node.port) }
+                        onProgress(doneCount.incrementAndGet(), total)
+                        node.copy(latencyMs = ms)
+                    }
+                }.awaitAll()
+            }
+            _servers.value = updated
+            persist()
+            appendLog("INFO", "Latency test finished ($total nodes)")
+        }
 
     private fun measureTcpPing(host: String, port: Int): Int? {
         return runCatching {
@@ -324,18 +460,39 @@ class FlowzxRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun fetchSubscriptionNodes(sub: SubscriptionItem): List<ServerNode> {
+    private fun parseUserInfoHeader(header: String?): SubscriptionUserInfo? {
+        if (header.isNullOrBlank()) return null
+        val map = mutableMapOf<String, Long>()
+        header.split(";").forEach { part ->
+            val kv = part.trim().split("=")
+            if (kv.size == 2) {
+                kv[1].trim().toLongOrNull()?.let { map[kv[0].trim().lowercase()] = it }
+            }
+        }
+        if (map.isEmpty()) return null
+        return SubscriptionUserInfo(
+            upload = map["upload"] ?: 0L,
+            download = map["download"] ?: 0L,
+            total = map["total"] ?: 0L,
+            expire = map["expire"] ?: 0L
+        )
+    }
+
+    private fun fetchSubscriptionNodes(sub: SubscriptionItem): Pair<List<ServerNode>, SubscriptionUserInfo?> {
+        val ua = sub.userAgent.ifBlank { _settings.value.defaultUserAgent.ifBlank { "FlowZX-Android/4.8.0" } }
         val conn = (URL(sub.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000
-            setRequestProperty("User-Agent", sub.userAgent.ifBlank { "FlowZX-Android/4.7.0" })
+            setRequestProperty("User-Agent", ua)
         }
         return try {
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code")
+            val userInfo = parseUserInfoHeader(conn.getHeaderField("Subscription-UserInfo"))
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            ProtocolParser.parseSubscriptionPayload(body, sub.id, sub.preferredCore)
+            val nodes = ProtocolParser.parseSubscriptionPayload(body, sub.id, sub.preferredCore)
+            nodes to userInfo
         } finally {
             conn.disconnect()
         }

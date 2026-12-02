@@ -3,6 +3,7 @@ package com.flowzx.android.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,18 +18,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -37,15 +53,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,35 +73,101 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.model.PreferredCore
+import com.flowzx.android.model.ServerNode
+import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.detectRegionBadge
+import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.launch
+
+private enum class NodeSortMode(val label: String) {
+    DEFAULT("默认"),
+    LATENCY("延迟升序"),
+    NAME("名称 A-Z"),
+    PROTOCOL("协议")
+}
 
 @Composable
 fun ServersScreen(repository: FlowzxRepository) {
     val c = LocalConduitColors.current
     val haptics = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+
     val servers by repository.servers.collectAsState()
     val subscriptions by repository.subscriptions.collectAsState()
     val selectedId by repository.selectedServerId.collectAsState()
+    val settings by repository.settings.collectAsState()
+
+    var selectedGroup by remember { mutableStateOf("ALL") } // ALL | MANUAL | sub.id
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedRegion by remember { mutableStateOf<String?>(null) }
+    var sortMode by remember { mutableStateOf(NodeSortMode.DEFAULT) }
+    var isGridMode by remember { mutableStateOf(false) }
 
     var showAddSubDialog by remember { mutableStateOf(false) }
+    var editingSub by remember { mutableStateOf<SubscriptionItem?>(null) }
     var showImportUriDialog by remember { mutableStateOf(false) }
+    var actionNode by remember { mutableStateOf<ServerNode?>(null) }
+    var renameNode by remember { mutableStateOf<ServerNode?>(null) }
+
     var isTesting by remember { mutableStateOf(false) }
+    var pingDone by remember { mutableIntStateOf(0) }
+    var pingTotal by remember { mutableIntStateOf(0) }
+    var isRefreshingSub by remember { mutableStateOf(false) }
+
+    val groupFiltered = remember(servers, selectedGroup) {
+        when (selectedGroup) {
+            "ALL" -> servers
+            "MANUAL" -> servers.filter { it.subscriptionId == null }
+            else -> servers.filter { it.subscriptionId == selectedGroup }
+        }
+    }
+
+    val availableRegions = remember(groupFiltered) {
+        groupFiltered.mapNotNull { detectRegionBadge(it.name) }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+    }
+
+    val displayNodes = remember(groupFiltered, searchQuery, selectedRegion, sortMode) {
+        val q = searchQuery.trim().lowercase()
+        val filtered = groupFiltered.filter { n ->
+            val matchRegion = selectedRegion == null || detectRegionBadge(n.name) == selectedRegion
+            val matchQuery = q.isEmpty() ||
+                n.name.lowercase().contains(q) ||
+                n.protocol.lowercase().contains(q) ||
+                n.address.lowercase().contains(q)
+            matchRegion && matchQuery
+        }
+        val sorted = when (sortMode) {
+            NodeSortMode.DEFAULT -> filtered
+            NodeSortMode.LATENCY -> filtered.sortedBy { it.latencyMs ?: Int.MAX_VALUE }
+            NodeSortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
+            NodeSortMode.PROTOCOL -> filtered.sortedBy { it.protocol.lowercase() }
+        }
+        // Pinned nodes always stay on top
+        sorted.sortedByDescending { it.pinned }
+    }
+
+    val activeSub = remember(subscriptions, selectedGroup) {
+        subscriptions.find { it.id == selectedGroup }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(c.bg)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header + Actions
+        // Top Header + Action Toolbar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -91,68 +177,156 @@ fun ServersScreen(repository: FlowzxRepository) {
                 Text("节点与订阅", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
                 Text("${subscriptions.size} 个订阅 · ${servers.size} 个节点", fontSize = 12.sp, color = c.fgFaint)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        if (!isRefreshingSub && subscriptions.isNotEmpty()) {
+                            isRefreshingSub = true
+                            scope.launch {
+                                repository.refreshAllSubscriptions()
+                                isRefreshingSub = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "更新全部订阅", tint = c.fgDim, modifier = Modifier.size(19.dp))
+                }
                 IconButton(
                     onClick = {
                         if (!isTesting && servers.isNotEmpty()) {
                             isTesting = true
+                            pingDone = 0
+                            pingTotal = servers.size
                             scope.launch {
-                                repository.testAllLatencies()
+                                repository.testAllLatencies { done, total ->
+                                    pingDone = done
+                                    pingTotal = total
+                                }
                                 isTesting = false
                             }
                         }
-                    }
+                    },
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = "测速", tint = c.flow)
+                    Icon(Icons.Rounded.Speed, contentDescription = "并发测速", tint = c.flow, modifier = Modifier.size(19.dp))
                 }
-                IconButton(onClick = { showImportUriDialog = true }) {
-                    Icon(Icons.Rounded.Link, contentDescription = "导入链接", tint = c.fgDim)
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        repository.selectFastestServer()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = "一键优选最快节点", tint = c.ok, modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                    onClick = { showImportUriDialog = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = "批量导入链接", tint = c.fgDim, modifier = Modifier.size(19.dp))
                 }
                 Button(
                     onClick = { showAddSubDialog = true },
                     colors = ButtonDefaults.buttonColors(containerColor = c.flow, contentColor = Color.White),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                     Text("订阅", fontSize = 12.sp)
                 }
             }
         }
 
-        // Subscriptions strip
-        if (subscriptions.isNotEmpty()) {
+        // Concurrent Ping Progress Bar
+        if (isTesting && pingTotal > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "并发测速中 $pingDone / $pingTotal ...",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = c.flowHi
+                )
+                LinearProgressIndicator(
+                    progress = { pingDone.toFloat() / pingTotal.coerceAtLeast(1) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                    color = c.flow,
+                    trackColor = c.surface2
+                )
+            }
+        }
+
+        // Subscription Group Tabs
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GroupChip("全部 (${servers.size})", selectedGroup == "ALL") {
+                selectedGroup = "ALL"; selectedRegion = null
+            }
+            val manualCount = servers.count { it.subscriptionId == null }
+            if (manualCount > 0) {
+                GroupChip("手动 ($manualCount)", selectedGroup == "MANUAL") {
+                    selectedGroup = "MANUAL"; selectedRegion = null
+                }
+            }
+            subscriptions.forEach { sub ->
+                GroupChip("${sub.name} (${sub.nodeCount})", selectedGroup == sub.id) {
+                    selectedGroup = sub.id; selectedRegion = null
+                }
+            }
+        }
+
+        // Active Subscription Info Card (Traffic / Expire / Refresh / Edit / Delete)
+        if (activeSub != null) {
             ConduitCard {
-                Text("已添加订阅", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
-                subscriptions.forEach { sub ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = sub.name,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = c.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ConduitPill(
-                                    text = "优先 ${sub.preferredCore.label}",
-                                    bgColor = c.flowWeak,
-                                    fgColor = c.flowHi
-                                )
-                                Text("${sub.nodeCount} 节点", fontSize = 11.sp, color = c.fgFaint)
-                            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(activeSub.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.fg)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ConduitPill("优先 ${activeSub.preferredCore.label}", c.flowWeak, c.flowHi)
+                            Text("${activeSub.nodeCount} 节点", fontSize = 11.sp, color = c.fgFaint)
                         }
-                        IconButton(onClick = { repository.deleteSubscription(sub.id) }) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = "删除订阅",
-                                tint = c.err,
-                                modifier = Modifier.size(18.dp)
+                    }
+                    Row {
+                        IconButton(onClick = {
+                            if (!isRefreshingSub) {
+                                isRefreshingSub = true
+                                scope.launch {
+                                    repository.refreshSubscription(activeSub.id)
+                                    isRefreshingSub = false
+                                }
+                            }
+                        }) { Icon(Icons.Rounded.Refresh, "刷新订阅", tint = c.flow, modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { editingSub = activeSub }) {
+                            Icon(Icons.Rounded.Edit, "编辑订阅", tint = c.fgDim, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = {
+                            repository.deleteSubscription(activeSub.id)
+                            selectedGroup = "ALL"
+                        }) { Icon(Icons.Rounded.DeleteOutline, "删除订阅", tint = c.err, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+                activeSub.userInfo?.let { info ->
+                    val used = info.upload + info.download
+                    if (info.total > 0L) {
+                        val ratio = (used.toFloat() / info.total.toFloat()).coerceIn(0f, 1f)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("已用 ${formatBytes(used)} / ${formatBytes(info.total)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                if (info.expire > 0L) {
+                                    val days = ((info.expire * 1000L - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
+                                    Text("剩余 ${days} 天", fontSize = 11.sp, color = if (days <= 7) c.warn else c.ok)
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                color = if (ratio > 0.85f) c.warn else c.flow,
+                                trackColor = c.surface2
                             )
                         }
                     }
@@ -160,112 +334,111 @@ fun ServersScreen(repository: FlowzxRepository) {
             }
         }
 
-        // Nodes list
-        if (servers.isEmpty()) {
+        // Search + View Mode + Clear Unreachable
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("搜索节点、协议或地址...", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(17.dp)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = { isGridMode = !isGridMode }) {
+                Icon(
+                    if (isGridMode) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                    contentDescription = "切换视图",
+                    tint = c.fgDim
+                )
+            }
+            IconButton(onClick = { repository.clearUnreachableServers() }) {
+                Icon(Icons.Rounded.CleaningServices, contentDescription = "清理失效节点", tint = c.fgDim)
+            }
+        }
+
+        // Sort Selector
+        ConduitSegmentedControl(
+            items = NodeSortMode.entries,
+            selected = sortMode,
+            labelOf = { it.label },
+            onSelect = { sortMode = it }
+        )
+
+        // Region Filter Chips
+        if (availableRegions.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                GroupChip("全部地区", selectedRegion == null) { selectedRegion = null }
+                availableRegions.forEach { (region, count) ->
+                    GroupChip("$region ($count)", selectedRegion == region) {
+                        selectedRegion = if (selectedRegion == region) null else region
+                    }
+                }
+            }
+        }
+
+        // Nodes List or 2-Column Grid
+        if (displayNodes.isEmpty()) {
             ConduitCard {
-                Text("暂无节点", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                Text("暂无匹配节点", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                 Text(
-                    "点击右上角「+ 订阅」添加订阅链接（支持选择优先 sing-box 或 Xray 内核），或点击链接图标导入单条分享链。",
+                    "点击右上角「+ 订阅」添加订阅链接（支持 Clash YAML 与 Base64，可选优先 sing-box 或 Xray），或点击链接图标从剪贴板批量导入。",
                     fontSize = 12.sp,
                     color = c.fgFaint
                 )
+            }
+        } else if (isGridMode) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(displayNodes, key = { it.id }) { node ->
+                    NodeCardItem(
+                        node = node,
+                        isSelected = node.id == selectedId,
+                        compact = true,
+                        onSelect = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            repository.selectServer(node.id)
+                        },
+                        onMore = { actionNode = node }
+                    )
+                }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(servers, key = { it.id }) { node ->
-                    val isSelected = node.id == selectedId
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                repository.selectServer(node.id)
-                            },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) c.flowWeak.copy(alpha = 0.55f) else c.surface,
-                        border = BorderStroke(1.dp, if (isSelected) c.flow else c.line)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 3dp Conduit Teal Accent Bar for selected node
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .fillMaxHeight()
-                                    .background(if (isSelected) c.flow else Color.Transparent)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = node.name,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) c.flowHi else c.fg,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        detectRegionBadge(node.name)?.let { region ->
-                                            ConduitPill(region, c.surface3, c.fg)
-                                        }
-                                        ConduitPill(
-                                            text = node.protocol.uppercase(),
-                                            bgColor = c.flowWeak,
-                                            fgColor = c.flowHi
-                                        )
-                                        ConduitPill(
-                                            text = node.effectiveCore().label,
-                                            bgColor = c.surface3,
-                                            fgColor = c.fgDim
-                                        )
-                                        node.latencyMs?.let { ms ->
-                                            SignalBars(ms)
-                                            Text(
-                                                text = "${ms}ms",
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = if (ms < 120) c.ok else if (ms < 250) c.warn else c.err
-                                            )
-                                        }
-                                    }
-                                }
-                                IconButton(onClick = { repository.deleteServer(node.id) }) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "删除节点",
-                                        tint = c.fgFaint,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                items(displayNodes, key = { it.id }) { node ->
+                    NodeCardItem(
+                        node = node,
+                        isSelected = node.id == selectedId,
+                        compact = false,
+                        onSelect = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            repository.selectServer(node.id)
+                        },
+                        onMore = { actionNode = node }
+                    )
                 }
             }
         }
     }
 
+    // Add Subscription Dialog
     if (showAddSubDialog) {
-        AddSubscriptionDialog(
+        SubscriptionEditorDialog(
+            initial = null,
+            defaultCore = settings.defaultPreferredCore,
             onDismiss = { showAddSubDialog = false },
             onConfirm = { name, url, preferredCore, ua ->
                 scope.launch {
@@ -276,24 +449,45 @@ fun ServersScreen(repository: FlowzxRepository) {
         )
     }
 
+    // Edit Subscription Dialog
+    editingSub?.let { sub ->
+        SubscriptionEditorDialog(
+            initial = sub,
+            defaultCore = sub.preferredCore,
+            onDismiss = { editingSub = null },
+            onConfirm = { name, url, preferredCore, ua ->
+                repository.updateSubscription(sub.id, name, url, preferredCore, ua)
+                editingSub = null
+            }
+        )
+    }
+
+    // Batch URI Import Dialog (Auto-detects Clipboard!)
     if (showImportUriDialog) {
-        var uriText by remember { mutableStateOf("") }
+        val clipText = remember { clipboard.getText()?.text ?: "" }
+        var uriText by remember {
+            mutableStateOf(if (clipText.contains("://")) clipText else "")
+        }
         AlertDialog(
             onDismissRequest = { showImportUriDialog = false },
-            title = { Text("导入分享链接") },
+            title = { Text("批量导入分享链接", fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = uriText,
-                    onValueChange = { uriText = it },
-                    label = { Text("vless:// / vmess:// / trojan:// / ss:// / hy2://") },
-                    singleLine = false,
-                    maxLines = 4
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("支持多行粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic://", fontSize = 11.sp, color = c.fgFaint)
+                    OutlinedTextField(
+                        value = uriText,
+                        onValueChange = { uriText = it },
+                        label = { Text("分享链接（每行一条）") },
+                        singleLine = false,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
                     if (uriText.isNotBlank()) {
-                        repository.importShareUri(uriText)
+                        repository.importBatchUris(uriText)
                         showImportUriDialog = false
                     }
                 }) { Text("导入") }
@@ -303,23 +497,205 @@ fun ServersScreen(repository: FlowzxRepository) {
             }
         )
     }
+
+    // Node Action Menu Dialog
+    actionNode?.let { node ->
+        AlertDialog(
+            onDismissRequest = { actionNode = null },
+            title = { Text(node.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionRow("单节点测速", Icons.Rounded.Speed) {
+                        scope.launch { repository.testSingleLatency(node.id) }
+                        actionNode = null
+                    }
+                    ActionRow(if (node.pinned) "取消置顶收藏" else "置顶收藏 ⭐", Icons.Rounded.PushPin) {
+                        repository.togglePinServer(node.id)
+                        actionNode = null
+                    }
+                    if (node.canUseXrayCore()) {
+                        ActionRow(
+                            "切换内核（当前：${node.effectiveCore().label}）",
+                            Icons.Rounded.Bolt
+                        ) {
+                            repository.toggleServerCore(node.id)
+                            actionNode = null
+                        }
+                    }
+                    if (node.rawUri.isNotBlank()) {
+                        ActionRow("复制分享链接", Icons.Rounded.ContentCopy) {
+                            clipboard.setText(AnnotatedString(node.rawUri))
+                            actionNode = null
+                        }
+                    }
+                    ActionRow("重命名节点", Icons.Rounded.Edit) {
+                        renameNode = node
+                        actionNode = null
+                    }
+                    ActionRow("删除节点", Icons.Rounded.DeleteOutline, tint = c.err) {
+                        repository.deleteServer(node.id)
+                        actionNode = null
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { actionNode = null }) { Text("关闭") } }
+        )
+    }
+
+    // Rename Node Dialog
+    renameNode?.let { node ->
+        var newName by remember { mutableStateOf(node.name) }
+        AlertDialog(
+            onDismissRequest = { renameNode = null },
+            title = { Text("重命名节点", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("节点名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    repository.renameServer(node.id, newName)
+                    renameNode = null
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renameNode = null }) { Text("取消") } }
+        )
+    }
 }
 
 @Composable
-private fun AddSubscriptionDialog(
+private fun GroupChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val c = LocalConduitColors.current
+    ConduitPill(
+        text = label,
+        bgColor = if (selected) c.flow else c.surface2,
+        fgColor = if (selected) Color.White else c.fgDim,
+        modifier = Modifier.clickable { onClick() }
+    )
+}
+
+@Composable
+private fun ActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color? = null,
+    onClick: () -> Unit
+) {
+    val c = LocalConduitColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint ?: c.fgDim, modifier = Modifier.size(18.dp))
+        Text(label, fontSize = 14.sp, color = tint ?: c.fg)
+    }
+}
+
+@Composable
+private fun NodeCardItem(
+    node: ServerNode,
+    isSelected: Boolean,
+    compact: Boolean,
+    onSelect: () -> Unit,
+    onMore: () -> Unit
+) {
+    val c = LocalConduitColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelect() },
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) c.flowWeak.copy(alpha = 0.55f) else c.surface,
+        border = BorderStroke(1.dp, if (isSelected) c.flow else c.line)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(if (isSelected) c.flow else Color.Transparent)
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(if (compact) 9.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (node.pinned) "⭐ ${node.name}" else node.name,
+                        fontSize = if (compact) 12.sp else 14.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) c.flowHi else c.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        detectRegionBadge(node.name)?.let { region ->
+                            ConduitPill(region, c.surface3, c.fg)
+                        }
+                        if (!compact) {
+                            ConduitPill(node.protocol.uppercase(), c.flowWeak, c.flowHi)
+                            ConduitPill(node.effectiveCore().label, c.surface3, c.fgDim)
+                        }
+                        node.latencyMs?.let { ms ->
+                            SignalBars(ms)
+                            Text(
+                                text = "${ms}ms",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (ms < 120) c.ok else if (ms < 250) c.warn else c.err
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = c.fgFaint, modifier = Modifier.size(17.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionEditorDialog(
+    initial: SubscriptionItem?,
+    defaultCore: PreferredCore,
     onDismiss: () -> Unit,
     onConfirm: (String, String, PreferredCore, String) -> Unit
 ) {
     val c = LocalConduitColors.current
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var preferredCore by remember { mutableStateOf(PreferredCore.SING_BOX) }
-    var userAgent by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var url by remember { mutableStateOf(initial?.url ?: "") }
+    var preferredCore by remember { mutableStateOf(initial?.preferredCore ?: defaultCore) }
+    var userAgent by remember { mutableStateOf(initial?.userAgent ?: "") }
     var loading by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
-        title = { Text("添加订阅", fontWeight = FontWeight.Bold) },
+        title = { Text(if (initial == null) "添加订阅" else "编辑订阅", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -346,11 +722,7 @@ private fun AddSubscriptionDialog(
                         },
                         onSelect = { preferredCore = it }
                     )
-                    Text(
-                        "不兼容 Xray 的协议将自动回落到 sing-box。",
-                        fontSize = 11.sp,
-                        color = c.fgFaint
-                    )
+                    Text("不兼容 Xray 的协议将自动回落到 sing-box。", fontSize = 11.sp, color = c.fgFaint)
                 }
                 OutlinedTextField(
                     value = userAgent,
@@ -370,7 +742,7 @@ private fun AddSubscriptionDialog(
                     onConfirm(name, url, preferredCore, userAgent)
                 }
             ) {
-                Text(if (loading) "拉取中..." else "添加并更新")
+                Text(if (loading) "处理中..." else if (initial == null) "添加并更新" else "保存修改")
             }
         },
         dismissButton = {
