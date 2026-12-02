@@ -1,5 +1,7 @@
 package com.flowzx.android.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,10 +25,13 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -35,13 +40,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,7 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.BuildConfig
+import com.flowzx.android.data.AppUpdater
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.data.ReleaseUpdateInfo
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.LogLevel
 import com.flowzx.android.model.PreferredCore
@@ -59,7 +70,9 @@ import com.flowzx.android.model.TunStack
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
+import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
+import kotlinx.coroutines.launch
 
 private data class TextEditPrompt(
     val title: String,
@@ -73,8 +86,18 @@ private data class TextEditPrompt(
 @Composable
 fun SettingsScreen(repository: FlowzxRepository) {
     val c = LocalConduitColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by repository.settings.collectAsState()
     var editPrompt by remember { mutableStateOf<TextEditPrompt?>(null) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+    var updateInfo by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+    var isDownloadingApk by remember { mutableStateOf(false) }
+    var dlDoneBytes by remember { mutableLongStateOf(0L) }
+    var dlTotalBytes by remember { mutableLongStateOf(0L) }
+    var dlError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -384,6 +407,37 @@ fun SettingsScreen(repository: FlowzxRepository) {
                 Text("内核架构", fontSize = 13.sp, color = c.fgDim)
                 Text("sing-box + Xray", fontSize = 13.sp, color = c.flowHi, fontWeight = FontWeight.Medium)
             }
+            updateStatusMsg?.let { msg ->
+                Text(msg, fontSize = 12.sp, color = c.ok)
+            }
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isCheckingUpdate,
+                colors = ButtonDefaults.buttonColors(containerColor = c.flow, contentColor = Color.White),
+                onClick = {
+                    isCheckingUpdate = true
+                    updateStatusMsg = null
+                    dlError = null
+                    scope.launch {
+                        AppUpdater.checkLatestRelease()
+                            .onSuccess { info ->
+                                if (info.hasUpdate) {
+                                    updateInfo = info
+                                } else {
+                                    updateStatusMsg = "已是最新版本 (v${BuildConfig.VERSION_NAME})"
+                                }
+                            }
+                            .onFailure { err ->
+                                updateStatusMsg = "检查更新失败：${err.message}"
+                            }
+                        isCheckingUpdate = false
+                    }
+                }
+            ) {
+                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(if (isCheckingUpdate) "正在检查更新..." else "检查更新", fontSize = 13.sp)
+            }
             HorizontalDivider(color = c.hair)
             OutlinedButton(
                 modifier = Modifier.fillMaxWidth(),
@@ -397,6 +451,91 @@ fun SettingsScreen(repository: FlowzxRepository) {
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    // Update Available & In-App Downloader Dialog
+    updateInfo?.let { info ->
+        AlertDialog(
+            onDismissRequest = { if (!isDownloadingApk) updateInfo = null },
+            title = { Text("发现新版本 v${info.version}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "当前版本：v${BuildConfig.VERSION_NAME}" +
+                            if (info.apkSizeBytes > 0L) " · 安装包 ${formatBytes(info.apkSizeBytes)}" else "",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.fgDim
+                    )
+                    if (info.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = info.releaseNotes.take(400),
+                            fontSize = 12.sp,
+                            color = c.fg
+                        )
+                    }
+                    if (isDownloadingApk) {
+                        val ratio = if (dlTotalBytes > 0L) (dlDoneBytes.toFloat() / dlTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                        val pct = (ratio * 100).toInt()
+                        Text(
+                            text = "下载中 ${formatBytes(dlDoneBytes)} / ${if (dlTotalBytes > 0L) formatBytes(dlTotalBytes) else "?"} ($pct%)",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = c.flowHi
+                        )
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = c.flow,
+                            trackColor = c.surface2
+                        )
+                    }
+                    dlError?.let { err ->
+                        Text("下载失败：$err", fontSize = 12.sp, color = c.err)
+                    }
+                }
+            },
+            confirmButton = {
+                if (info.apkUrl != null) {
+                    Button(
+                        enabled = !isDownloadingApk,
+                        onClick = {
+                            isDownloadingApk = true
+                            dlDoneBytes = 0L
+                            dlTotalBytes = info.apkSizeBytes
+                            dlError = null
+                            scope.launch {
+                                AppUpdater.downloadApk(context, info.apkUrl, info.version) { done, total ->
+                                    dlDoneBytes = done
+                                    if (total > 0L) dlTotalBytes = total
+                                }.onSuccess { apkFile ->
+                                    isDownloadingApk = false
+                                    updateInfo = null
+                                    AppUpdater.installApk(context, apkFile)
+                                }.onFailure { err ->
+                                    isDownloadingApk = false
+                                    dlError = err.message
+                                }
+                            }
+                        }
+                    ) { Text(if (isDownloadingApk) "下载中..." else "立即下载更新") }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        enabled = !isDownloadingApk,
+                        onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)))
+                        }
+                    ) { Text("浏览器打开") }
+                    TextButton(
+                        enabled = !isDownloadingApk,
+                        onClick = { updateInfo = null }
+                    ) { Text("稍后") }
+                }
+            }
+        )
     }
 
     editPrompt?.let { prompt ->
