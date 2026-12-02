@@ -27,7 +27,11 @@ release/
 *.sln
 *.sw?
 
-# Logs (anchor to repo root so 源码目录 src/.../components/logs/ 不被误忽略)
+# Android build & large AAR binaries
+android/app/libs/*.aar
+android/app/build/
+android/.gradle/
+.android-build/ (anchor to repo root so 源码目录 src/.../components/logs/ 不被误忽略)
 *.log
 /[Ll]og/
 /[Ll]ogs/

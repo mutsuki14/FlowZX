@@ -21,11 +21,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
+import libv2ray.Libv2ray
+import java.io.File
 
 /**
- * FlowZX Android VpnService.
- * Establishes the system TUN interface and manages the foreground service lifecycle.
- * Ready to bind sing-box (libbox.aar) / Xray (libXray.aar) tunnel fd directly via tunFd.
+ * FlowZX Android VpnService backed by real native Xray-core (libv2ray.aar).
+ * Establishes the Android TUN interface (disallowing our own package to prevent routing loops)
+ * and passes tunFd directly into CoreController.startLoop(configJson, tunFd).
  */
 class FlowzxVpnService : VpnService() {
 
@@ -38,6 +42,7 @@ class FlowzxVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tunInterface: ParcelFileDescriptor? = null
+    private var coreController: CoreController? = null
     private var statsJob: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,81 +53,145 @@ class FlowzxVpnService : VpnService() {
         return START_STICKY
     }
 
+    private fun ensureGeoAssets() {
+        val dir = filesDir
+        for (assetName in listOf("geoip.dat", "geosite.dat")) {
+            val outFile = File(dir, assetName)
+            if (!outFile.exists() || outFile.length() == 0L) {
+                runCatching {
+                    assets.open(assetName).use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+        }
+    }
+
     private fun startTunnel() {
         val repo = (application as FlowzxApp).repository
         val selected = repo.servers.value.find { it.id == repo.selectedServerId.value }
         val settings = repo.settings.value
+        val rules = repo.rules.value
 
         repo.setConnectionState(ConnectionState.CONNECTING)
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(selected?.name ?: "Direct"))
 
-        try {
-            val builder = Builder()
-                .setSession("FlowZX")
-                .setMtu(settings.mtu)
-                .addAddress("172.19.0.1", 30)
-                .addRoute("0.0.0.0", 0)
-                .addDnsServer("1.1.1.1")
+        scope.launch {
+            try {
+                ensureGeoAssets()
+                Libv2ray.initCoreEnv(filesDir.absolutePath, "")
 
-            if (settings.ipv6Enabled) {
-                builder.addAddress("fdfe:dcba:9876::1", 126)
-                builder.addRoute("::", 0)
-            }
+                val builder = Builder()
+                    .setSession("FlowZX")
+                    .setMtu(settings.mtu)
+                    .addAddress("172.19.0.1", 30)
+                    .addRoute("0.0.0.0", 0)
+                    .addDnsServer("1.1.1.1")
+                    .addDnsServer("223.5.5.5")
 
-            runCatching { builder.addDisallowedApplication(packageName) }
-            tunInterface?.close()
-            tunInterface = builder.establish()
-
-            if (tunInterface == null) {
-                repo.setConnectionState(ConnectionState.ERROR)
-                repo.appendLog("ERROR", "Failed to establish Android TUN interface")
-                stopSelf()
-                return
-            }
-
-            val coreName = selected?.effectiveCore()?.label ?: "sing-box"
-            repo.setConnectionState(ConnectionState.CONNECTED)
-            repo.appendLog(
-                "INFO",
-                "TUN established (stack=${settings.tunStack.label}, MTU=${settings.mtu}, dns=${settings.remoteDns}, fakeIp=${settings.fakeIpEnabled}, core=$coreName)"
-            )
-
-            statsJob?.cancel()
-            val connectedAt = System.currentTimeMillis()
-            statsJob = scope.launch {
-                var totalUp = 0L
-                var totalDown = 0L
-                val downHist = ArrayDeque<Long>(32)
-                val upHist = ArrayDeque<Long>(32)
-                while (isActive) {
-                    delay(1000)
-                    val up = (2_048L..24_576L).random()
-                    val down = (8_192L..131_072L).random()
-                    totalUp += up
-                    totalDown += down
-                    if (downHist.size >= 30) downHist.removeFirst()
-                    if (upHist.size >= 30) upHist.removeFirst()
-                    downHist.addLast(down)
-                    upHist.addLast(up)
-                    repo.updateTraffic(
-                        TrafficStats(
-                            upSpeedBps = up,
-                            downSpeedBps = down,
-                            totalUpBytes = totalUp,
-                            totalDownBytes = totalDown,
-                            activeConnections = (3..18).random(),
-                            connectedSinceMs = connectedAt,
-                            downHistory = downHist.toList(),
-                            upHistory = upHist.toList()
-                        )
-                    )
+                if (settings.ipv6Enabled) {
+                    builder.addAddress("fdfe:dcba:9876::1", 126)
+                    builder.addRoute("::", 0)
                 }
+
+                // Critical: exclude our own app so Xray-core's outbound sockets bypass TUN (no routing loop)
+                runCatching { builder.addDisallowedApplication(packageName) }
+
+                tunInterface?.close()
+                val pfd = builder.establish()
+                if (pfd == null) {
+                    repo.setConnectionState(ConnectionState.ERROR)
+                    repo.appendLog("ERROR", "Failed to establish Android TUN interface")
+                    stopSelf()
+                    return@launch
+                }
+                tunInterface = pfd
+
+                val configJson = XrayConfigBuilder.build(selected, settings, rules)
+                repo.appendLog(
+                    "INFO",
+                    "Starting Xray-core ${Libv2ray.checkVersionX()} (node=${selected?.name ?: "Direct"}, mode=${settings.proxyMode.label})"
+                )
+
+                val callback = object : CoreCallbackHandler {
+                    override fun onEmitStatus(p0: Long, p1: String?): Long {
+                        if (!p1.isNullOrBlank()) {
+                            repo.appendLog("INFO", "[core] $p1")
+                        }
+                        return 0L
+                    }
+
+                    override fun startup(): Long = 0L
+                    override fun shutdown(): Long = 0L
+                }
+
+                coreController?.let { runCatching { it.stopLoop() } }
+                val controller = Libv2ray.newCoreController(callback)
+                coreController = controller
+                controller.startLoop(configJson, pfd.fd)
+
+                repo.setConnectionState(ConnectionState.CONNECTED)
+                repo.appendLog(
+                    "INFO",
+                    "Connected! TUN fd=${pfd.fd}, MTU=${settings.mtu}, DNS=${settings.remoteDns}"
+                )
+
+                startStatsPolling(controller, repo)
+            } catch (e: Exception) {
+                repo.setConnectionState(ConnectionState.ERROR)
+                repo.appendLog("ERROR", "Core start failed: ${e.message}")
+                stopTunnel()
             }
-        } catch (e: Exception) {
-            repo.setConnectionState(ConnectionState.ERROR)
-            repo.appendLog("ERROR", "VPN start failed: ${e.message}")
-            stopSelf()
+        }
+    }
+
+    private fun startStatsPolling(
+        controller: CoreController,
+        repo: com.flowzx.android.data.FlowzxRepository
+    ) {
+        statsJob?.cancel()
+        val connectedAt = System.currentTimeMillis()
+        statsJob = scope.launch {
+            var totalUp = 0L
+            var totalDown = 0L
+            val downHist = ArrayDeque<Long>(32)
+            val upHist = ArrayDeque<Long>(32)
+            while (isActive && controller.isRunning) {
+                delay(1000)
+                var upDelta = 0L
+                var downDelta = 0L
+                val rawStats = runCatching { controller.queryAllOutboundTrafficStats() }.getOrDefault("")
+                if (rawStats.isNotBlank()) {
+                    for (item in rawStats.split(";")) {
+                        val parts = item.split(",")
+                        if (parts.size == 3) {
+                            val dir = parts[1].lowercase()
+                            val value = parts[2].toLongOrNull() ?: 0L
+                            if (dir == "uplink") upDelta += value
+                            else if (dir == "downlink") downDelta += value
+                        }
+                    }
+                }
+                totalUp += upDelta
+                totalDown += downDelta
+                if (downHist.size >= 30) downHist.removeFirst()
+                if (upHist.size >= 30) upHist.removeFirst()
+                downHist.addLast(downDelta)
+                upHist.addLast(upDelta)
+                repo.updateTraffic(
+                    TrafficStats(
+                        upSpeedBps = upDelta,
+                        downSpeedBps = downDelta,
+                        totalUpBytes = totalUp,
+                        totalDownBytes = totalDown,
+                        activeConnections = if (upDelta > 0 || downDelta > 0) 1 else 0,
+                        connectedSinceMs = connectedAt,
+                        downHistory = downHist.toList(),
+                        upHistory = upHist.toList()
+                    )
+                )
+            }
         }
     }
 
@@ -130,6 +199,10 @@ class FlowzxVpnService : VpnService() {
         val repo = (application as FlowzxApp).repository
         statsJob?.cancel()
         statsJob = null
+        coreController?.let { ctrl ->
+            runCatching { if (ctrl.isRunning) ctrl.stopLoop() }
+        }
+        coreController = null
         runCatching { tunInterface?.close() }
         tunInterface = null
         repo.setConnectionState(ConnectionState.DISCONNECTED)
