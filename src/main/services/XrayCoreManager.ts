@@ -208,7 +208,9 @@ export class XrayCoreManager {
     const first = config.inbounds[0];
     const firstPort = first?.port;
     const account = firstAccount(first);
-    const deadline = Date.now() + this.readyTimeoutMs;
+    const inboundCount = config.inbounds?.length ?? 0;
+    const extraTimeoutMs = inboundCount > 10 ? Math.min(22_000, (inboundCount - 10) * 150) : 0;
+    const deadline = Date.now() + this.readyTimeoutMs + extraTimeoutMs;
     while (Date.now() < deadline) {
       if (child.exitCode !== null || child.killed) {
         // 退出原因（如 bind: address already in use）的输出可能晚于 exit 到达：等 stdio 关闭（封顶 500ms）再取尾巴，

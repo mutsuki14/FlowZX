@@ -21,7 +21,7 @@ export async function allocateLoopbackPorts(
   try {
     for (let i = 0; i < count; i++) {
       let port = 0;
-      for (let attempt = 0; attempt < 8; attempt++) {
+      for (let attempt = 0; attempt < 32; attempt++) {
         const srv = net.createServer();
         await new Promise<void>((resolve, reject) => {
           srv.once('error', reject);

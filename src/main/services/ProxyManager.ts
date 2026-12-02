@@ -4058,6 +4058,33 @@ done
       (s) => requiresXrayCore(s) && !this.gateInvalidNodes.has(s.id)
     );
     if (live.length === 0) return;
+
+    // 防止订阅开启「优先 Xray」导致上百个节点同时分配 200+ 回环 TCP/UDP 端口引发冲突或启动超时：
+    // 超过 64 个 Xray 节点时，优先保留当前选中节点、其前置代理链及规则引用节点，其余按序截断至 64 个。
+    const MAX_XRAY_BRIDGE_NODES = 64;
+    if (live.length > MAX_XRAY_BRIDGE_NODES) {
+      const priorityIds = new Set<string>();
+      const byId = new Map(config.servers.map((s) => [s.id, s]));
+      let curId = config.selectedServerId ?? undefined;
+      while (curId && !priorityIds.has(curId)) {
+        priorityIds.add(curId);
+        curId = byId.get(curId)?.detour;
+      }
+      for (const r of config.customRules ?? []) {
+        if (r.targetServerId) priorityIds.add(r.targetServerId);
+      }
+      const prioritized = live.filter((s) => priorityIds.has(s.id));
+      const rest = live.filter((s) => !priorityIds.has(s.id));
+      const totalBefore = live.length;
+      live = [...prioritized, ...rest].slice(
+        0,
+        Math.max(MAX_XRAY_BRIDGE_NODES, prioritized.length)
+      );
+      this.logToManager(
+        'info',
+        `Xray 节点数较多（${totalBefore}），本次桥接优先加载 ${live.length} 个活跃节点以避免回环端口耗尽`
+      );
+    }
     if (!this.xrayManager.isAvailable()) {
       // 内核缺失：isNodeUsable 已判这些节点不可用 → buildOutbounds 跳过；选中则 generateSingBoxConfig 给出可读原因。
       this.logToManager(
