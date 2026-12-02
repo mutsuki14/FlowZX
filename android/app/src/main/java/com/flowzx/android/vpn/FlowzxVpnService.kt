@@ -98,6 +98,13 @@ class FlowzxVpnService : VpnService() {
                 // Critical: exclude our own app so Xray-core's outbound sockets bypass TUN (no routing loop)
                 runCatching { builder.addDisallowedApplication(packageName) }
 
+                // Apply enabled Android per-app direct rules (package_name -> direct) at OS VPN level
+                for (rule in rules) {
+                    if (rule.enabled && rule.type == "package_name" && rule.action == "direct" && rule.value.isNotBlank()) {
+                        runCatching { builder.addDisallowedApplication(rule.value.trim()) }
+                    }
+                }
+
                 tunInterface?.close()
                 val pfd = builder.establish()
                 if (pfd == null) {

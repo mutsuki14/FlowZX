@@ -25,13 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -171,7 +171,7 @@ fun RulesScreen(repository: FlowzxRepository) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = { showTesterDialog = true }) {
-                    Icon(Icons.Rounded.ManageSearch, contentDescription = "测试命中", tint = c.flow)
+                    Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = "测试命中", tint = c.flow)
                 }
                 IconButton(onClick = { showPresetsDialog = true }) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = "场景预设", tint = c.fgDim)

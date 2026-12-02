@@ -26,11 +26,15 @@ class FlowzxBootReceiver : BroadcastReceiver() {
                 val settings = repo.loadSettingsBlocking()
                 if (settings.autoStartOnBoot && VpnService.prepare(context) == null) {
                     repo.appendLog("INFO", "Boot completed: auto-starting FlowZX VPN")
-                    context.startForegroundService(
-                        Intent(context, FlowzxVpnService::class.java).apply {
-                            this.action = FlowzxVpnService.ACTION_START
-                        }
-                    )
+                    runCatching {
+                        context.startForegroundService(
+                            Intent(context, FlowzxVpnService::class.java).apply {
+                                this.action = FlowzxVpnService.ACTION_START
+                            }
+                        )
+                    }.onFailure { err ->
+                        repo.appendLog("WARN", "Boot auto-start blocked by OS: ${err.message}")
+                    }
                 }
             } finally {
                 pendingResult.finish()
