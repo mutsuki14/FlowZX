@@ -16,18 +16,31 @@ export function sortServersByLatency<T extends { id: string; name: string }>(
   getLatency: (id: string) => number | null | undefined,
   order: 'asc' | 'desc' = 'asc'
 ): T[] {
-  const decorated = servers.map((server) => {
-    const v = getLatency(server.id);
-    // 无有效结果（未测 / 超时：-1 或 null）→ null，统一沉底。
-    const latency = v === undefined || v === null || v < 0 ? null : v;
-    return { server, latency, name: server.name || '' };
-  });
-  decorated.sort((a, b) => {
-    if (a.latency === null && b.latency === null) return a.name.localeCompare(b.name);
-    if (a.latency === null) return 1; // 无结果沉底（不随 asc/desc 翻转）
-    if (b.latency === null) return -1;
+  const len = servers.length;
+  if (len <= 1) return servers.slice();
+  const latencies = new Array<number>(len);
+  const indices = new Array<number>(len);
+  for (let i = 0; i < len; i++) {
+    const v = getLatency(servers[i].id);
+    // 无有效结果（未测 / 超时：-1 或 null）→ -1，统一沉底。
+    latencies[i] = v === undefined || v === null || v < 0 ? -1 : v;
+    indices[i] = i;
+  }
+  const asc = order === 'asc';
+  indices.sort((ia, ib) => {
+    const la = latencies[ia];
+    const lb = latencies[ib];
+    if (la < 0 && lb < 0) {
+      return (servers[ia].name || '').localeCompare(servers[ib].name || '');
+    }
+    if (la < 0) return 1; // 无结果沉底（不随 asc/desc 翻转）
+    if (lb < 0) return -1;
     // 同延迟返回 0：稳定排序保留入参顺序（与 server-list sortServers 历史行为一致，不额外按名称打散）。
-    return order === 'asc' ? a.latency - b.latency : b.latency - a.latency;
+    return asc ? la - lb : lb - la;
   });
-  return decorated.map((d) => d.server);
+  const result = new Array<T>(len);
+  for (let i = 0; i < len; i++) {
+    result[i] = servers[indices[i]];
+  }
+  return result;
 }

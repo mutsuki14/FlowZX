@@ -248,14 +248,59 @@ export class SubscriptionService {
      *  入池、渲染层据此决定是否全量刷新。顺序重排/时间戳刷新等无实质变化恒 false（与 configGenerationNorm 双保险）。 */
     contentChanged: boolean;
   } {
-    // 内容键（忽略 id/时间戳/归属元数据）：判「无变化更新」保 updatedAt 不投毒 + 聚合 contentChanged。
-    const contentKey = (s: ServerConfig) => {
-      const copy: Record<string, unknown> = { ...s };
-      delete copy.id;
-      delete copy.createdAt;
-      delete copy.updatedAt;
-      delete copy.providerName; // 归属元数据非节点连接内容，不计入比较（否则加该字段会让存量节点首次升级误刷 updatedAt）
-      return JSON.stringify(copy);
+    // 结构化内容相等比较（忽略 id/时间戳/归属元数据）：替代每节点拷贝+delete+JSON.stringify，
+    // 判「无变化更新」保 updatedAt 不投毒 + 聚合 contentChanged。语义与 JSON.stringify 等价（忽略 undefined 键）。
+    const IGNORED_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'providerName']);
+    const deepEqualJson = (a: unknown, b: unknown): boolean => {
+      if (a === b) return true;
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+      if (Array.isArray(a)) {
+        if (!Array.isArray(b) || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+          if (!deepEqualJson(a[i], b[i])) return false;
+        }
+        return true;
+      }
+      if (Array.isArray(b)) return false;
+      const objA = a as Record<string, unknown>;
+      const objB = b as Record<string, unknown>;
+      const keysA = Object.keys(objA);
+      let countA = 0;
+      for (let i = 0; i < keysA.length; i++) {
+        const k = keysA[i];
+        const va = objA[k];
+        if (va === undefined) continue;
+        countA++;
+        if (!deepEqualJson(va, objB[k])) return false;
+      }
+      const keysB = Object.keys(objB);
+      let countB = 0;
+      for (let i = 0; i < keysB.length; i++) {
+        if (objB[keysB[i]] !== undefined) countB++;
+      }
+      return countA === countB;
+    };
+    const isServerContentEqual = (a: ServerConfig, b: ServerConfig): boolean => {
+      const recA = a as unknown as Record<string, unknown>;
+      const recB = b as unknown as Record<string, unknown>;
+      const keysA = Object.keys(recA);
+      let countA = 0;
+      for (let i = 0; i < keysA.length; i++) {
+        const k = keysA[i];
+        if (IGNORED_KEYS.has(k)) continue;
+        const va = recA[k];
+        if (va === undefined) continue;
+        countA++;
+        if (!deepEqualJson(va, recB[k])) return false;
+      }
+      const keysB = Object.keys(recB);
+      let countB = 0;
+      for (let i = 0; i < keysB.length; i++) {
+        const k = keysB[i];
+        if (IGNORED_KEYS.has(k)) continue;
+        if (recB[k] !== undefined) countB++;
+      }
+      return countA === countB;
     };
     const oldBuckets = new Map<string, ServerConfig[]>();
     for (const s of oldServers) {
@@ -296,7 +341,7 @@ export class SubscriptionService {
         ns.detour && finalId.has(ns.detour) ? { ...ns, detour: finalId.get(ns.detour) } : ns;
       if (old) {
         // 内容相同（忽略 id/时间戳）则保留 old.updatedAt，避免无变化也刷新 updatedAt「投毒」纯切节点热切换
-        const same = contentKey(mapped) === contentKey(old);
+        const same = isServerContentEqual(mapped, old);
         if (!same) anyContentChanged = true;
         kept.push({
           ...mapped,
@@ -610,7 +655,11 @@ export class SubscriptionService {
           }
           if (!ob.psk?.trim()) {
             // trim 语义与 protocolRequirementError 的 password?.trim() 对齐：空白 psk 穿闸入库会连累整份订阅保存。
-            this.logManager.addLog('warn', `跳过 snell outbound "${ob.tag}"：缺 psk`, 'Subscription');
+            this.logManager.addLog(
+              'warn',
+              `跳过 snell outbound "${ob.tag}"：缺 psk`,
+              'Subscription'
+            );
             continue;
           }
           const snell: NonNullable<ServerConfig['snellSettings']> = { version: ob.version };
@@ -969,11 +1018,7 @@ export class SubscriptionService {
     }
     if (unsupportedSchemes.size > 0) {
       const detail = [...unsupportedSchemes.entries()].map(([s, c]) => `${s}(${c})`).join(', ');
-      this.logManager.addLog(
-        'warn',
-        `跳过不支持的协议链接: ${detail}`,
-        'Subscription'
-      );
+      this.logManager.addLog('warn', `跳过不支持的协议链接: ${detail}`, 'Subscription');
     }
 
     if (servers.length === 0) {
@@ -1182,13 +1227,7 @@ export class SubscriptionService {
       const ua = userAgent?.trim() || defaultSubscriptionUserAgent();
       // 主订阅 fetch 加超时（30s，比 provider 15s 宽）→ 防 slow-loris 挂死 scheduler.isRunning 永真。
       // §16.3.4：conditional 由调用方决定是否传（provider 型订阅豁免——见 subscription-handlers/scheduler）。
-      const {
-        text,
-        userInfo,
-        etag,
-        lastModified,
-        notModified,
-      } = await this.fetchSubscriptionText(
+      const { text, userInfo, etag, lastModified, notModified } = await this.fetchSubscriptionText(
         url,
         viaProxy,
         ua,
