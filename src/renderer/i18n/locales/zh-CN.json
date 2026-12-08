@@ -379,6 +379,8 @@
       "autoLightweightModeDesc": "闲置 10 分钟后关闭界面释放内存，仅托盘驻留，代理不中断；唤出界面即恢复。",
       "desktopNotifications": "桌面通知",
       "desktopNotificationsDesc": "代理出现严重错误时弹系统通知。关闭后不再弹任何桌面通知。",
+      "disableAutoRestartOnConfigChange": "修改设置时不自动重启内核",
+      "disableAutoRestartOnConfigChangeDesc": "开启后，修改分流规则、应用分流、DNS 等自定义设置时仅保存配置，不自动重启代理内核（需下次手动重连生效）",
       "autoCheckUpdate": "启动时自动检查更新",
       "rememberWindowSize": "记忆调整后的窗口大小",
       "enableIPv6": "启用 IPv6",

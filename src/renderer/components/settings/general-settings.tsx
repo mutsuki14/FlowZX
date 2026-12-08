@@ -16,6 +16,7 @@ type ToggleField =
   | 'rememberWindowSize'
   | 'autoPrivacyMode'
   | 'desktopNotifications'
+  | 'disableAutoRestartOnConfigChange'
   | 'hardwareAcceleration'
   | 'windowEffects';
 
@@ -150,6 +151,18 @@ export function GeneralSettings() {
           description={t('settings.general.desktopNotificationsDesc')}
         >
           <Toggle field="desktopNotifications" checked={config.desktopNotifications !== false} />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.general.disableAutoRestartOnConfigChange', '修改设置时不自动重启内核')}
+          description={t(
+            'settings.general.disableAutoRestartOnConfigChangeDesc',
+            '开启后，修改分流规则、应用分流、DNS 等自定义设置时仅保存配置，不自动重启代理内核（需下次手动重连生效）'
+          )}
+        >
+          <Toggle
+            field="disableAutoRestartOnConfigChange"
+            checked={config.disableAutoRestartOnConfigChange === true}
+          />
         </SettingsRow>
         <SettingsRow
           label={t('settings.general.autoLightweightMode')}

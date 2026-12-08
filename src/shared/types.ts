@@ -426,7 +426,9 @@ export interface UserConfig {
   //   false → 创建主窗不设 backgroundMaterial:'mica'（Win）、不开 transparent+vibrancy（mac），一律回落实色底，
   //   规避合成失效（electron #38743/#46753/#28255/#48031）的 hide/show 白屏。窗口 chrome（titleBarStyle 等）不受影响。
   windowEffects?: boolean;
-  desktopNotifications?: boolean; // 桌面通知总开关（默认开）：当前仅严重错误事件发系统通知，关闭则一概不发
+  desktopNotifications?: boolean;
+  // 修改规则、应用分流、DNS 等用户自定义设置时不自动重启内核（默认 false = 修改后立即重载/重启生效；true = 仅保存配置，待用户下次手动重连或重启内核生效）。
+  disableAutoRestartOnConfigChange?: boolean; // 桌面通知总开关（默认开）：当前仅严重错误事件发系统通知，关闭则一概不发
   autoUpdateSubscriptionOnStart: boolean; // 订阅自动更新总开关（启动补更陈旧订阅 + 运行期周期更新）
   subscriptionUpdateIntervalHours?: number; // 订阅自动更新周期/陈旧阈值（小时），默认 12
   // 订阅经代理更新的【全局三态策略】（默认 'follow'）：'follow'=按各订阅 per-sub updateViaProxy 决定；

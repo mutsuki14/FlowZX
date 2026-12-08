@@ -74,8 +74,16 @@ export function registerConfigChangeListener(deps: ConfigChangeDeps): void {
       if (proxyManager && (isRunning || proxyManager.isLifecycleBusy())) {
         try {
           const latestConfig = await configManager.loadConfig();
-          await proxyManager.switchMode(latestConfig);
-          logManager.addLog('info', 'Applied configuration change', 'Main');
+          if (latestConfig.disableAutoRestartOnConfigChange === true) {
+            logManager.addLog(
+              'info',
+              '已开启「修改设置时不自动重启内核」，配置已保存，将在下次手动重连或重启内核后生效',
+              'Main'
+            );
+          } else {
+            await proxyManager.switchMode(latestConfig);
+            logManager.addLog('info', 'Applied configuration change', 'Main');
+          }
 
           // 应用后再次更新托盘（以防状态有变）
           updateTrayMenuState(proxyManager.getStatus().running);
