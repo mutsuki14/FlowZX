@@ -820,6 +820,83 @@ export function NetworkSettings() {
             onChange={(c) => setBool('autoSwitchNode', c)}
           />
         </Srow>
+        {config.autoSwitchNode === true && (
+          <Srow
+            label={t('settings.advanced.autoSwitchFallbackPool', '故障备用节点池')}
+            desc={t(
+              'settings.advanced.autoSwitchFallbackPoolDesc',
+              '指定故障自动切换时的候选节点；留空则默认从全部其他节点中自动测速优选'
+            )}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  fontSize: 12,
+                  color: 'hsl(var(--fg-dim))',
+                }}
+              >
+                <span>
+                  {(config.autoSwitchFallbackPool?.length ?? 0) > 0
+                    ? t('settings.advanced.autoSwitchFallbackPoolCount', {
+                        count: config.autoSwitchFallbackPool?.length ?? 0,
+                        defaultValue: '已选 {{count}} 个备用节点',
+                      })
+                    : t(
+                        'settings.advanced.autoSwitchFallbackPoolEmpty',
+                        '未指定（默认使用全部节点）'
+                      )}
+                </span>
+                {(config.autoSwitchFallbackPool?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => saveConfig({ ...config, autoSwitchFallbackPool: [] })}
+                  >
+                    {t('settings.advanced.autoSwitchFallbackPoolClear', '清空')}
+                  </button>
+                )}
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                  maxHeight: 132,
+                  overflowY: 'auto',
+                  padding: 6,
+                  borderRadius: 8,
+                  border: '1px solid hsl(var(--line))',
+                  background: 'hsl(var(--surface-2))',
+                }}
+              >
+                {config.servers.map((srv) => {
+                  const pool = config.autoSwitchFallbackPool ?? [];
+                  const selected = pool.includes(srv.id);
+                  return (
+                    <button
+                      key={srv.id}
+                      type="button"
+                      className={`btn ghost sm${selected ? ' on' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        const next = selected
+                          ? pool.filter((id) => id !== srv.id)
+                          : [...pool, srv.id];
+                        saveConfig({ ...config, autoSwitchFallbackPool: next });
+                      }}
+                    >
+                      {srv.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Srow>
+        )}
         <Srow
           label={t('settings.network.meshLoginFallback', '组网登录期出口让位')}
           desc={t(

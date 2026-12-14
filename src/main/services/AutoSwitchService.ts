@@ -184,8 +184,17 @@ export class AutoSwitchService extends EventEmitter {
       const config = await this.configManager.loadConfig();
       const currentId = config.selectedServerId;
 
-      // 过滤出其他可用节点（排除当前节点）
-      const candidates = config.servers.filter((s) => s.id !== currentId);
+      // 若用户配置了故障备用节点池且池内有除当前节点外的有效节点，则优先仅在备用池内测速优选；
+      // 未配置或池内节点已全部失效/被删时，平滑回落到全部其他节点。
+      const poolIds = config.autoSwitchFallbackPool;
+      const poolSet = Array.isArray(poolIds) && poolIds.length > 0 ? new Set(poolIds) : null;
+      const poolCandidates = poolSet
+        ? config.servers.filter((s) => s.id !== currentId && poolSet.has(s.id))
+        : [];
+      const usingPool = poolCandidates.length > 0;
+      const candidates = usingPool
+        ? poolCandidates
+        : config.servers.filter((s) => s.id !== currentId);
       if (candidates.length === 0) {
         this.logManager.addLog('warn', '没有其他可用节点，无法自动切换', 'AutoSwitch');
         return;
@@ -193,7 +202,7 @@ export class AutoSwitchService extends EventEmitter {
 
       this.logManager.addLog(
         'info',
-        `[${reason}] 开始对 ${candidates.length} 个候选节点测速...`,
+        `[${reason}] 开始对${usingPool ? '备用节点池 ' : ' '}${candidates.length} 个候选节点测速...`,
         'AutoSwitch'
       );
 
