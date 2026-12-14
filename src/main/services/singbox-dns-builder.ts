@@ -136,13 +136,13 @@ export function buildDnsConfig(
   if (userDnsConfig.foreignDns && !parseDnsServerSpec(userDnsConfig.foreignDns)) {
     log('warn', `境外 DNS 无法解析，已回退默认 dns.google: ${userDnsConfig.foreignDns}`);
   }
-  // 由解析结果构造 dns server：域名型 DNS 需 domain_resolver 引导解析；DoH 带 path；remote 走代理 detour。
+  // 由解析结果构造 dns server：域名型 DNS 需 domain_resolver 引导解析；DoH/DoH3 带 path；remote 走代理 detour。
   const buildUserDns = (tag: string, p: ParsedDnsServer, detour?: string): SingBoxDnsServer => ({
     tag,
     type: p.type,
     server: p.server,
     server_port: p.port,
-    ...(p.type === 'https' ? { path: p.path || '/dns-query' } : {}),
+    ...(p.type === 'https' || p.type === 'h3' ? { path: p.path || '/dns-query' } : {}),
     ...(p.isDomain ? { domain_resolver: 'dns-bootstrap' } : {}),
     ...(detour ? { detour } : {}),
   });
@@ -184,6 +184,22 @@ export function buildDnsConfig(
     // 否则在境内直接发起会因 GFW 拦截/污染导致 FakeIP 映射失败或 TTL 极短产生大量无效解析。
     buildUserDns('dns-remote', foreign, selectedServerTag),
   ];
+
+  // 用户额外添加的多个国内 / 境外 DoH / DoT / DoQ 服务器
+  const extraDomestic = userDnsConfig.extraDomesticDns ?? [];
+  for (let i = 0; i < extraDomestic.length; i++) {
+    const parsed = parseDnsServerSpec(extraDomestic[i]);
+    if (parsed) {
+      dnsServers.push(buildUserDns(`dns-domestic-extra-${i + 1}`, parsed));
+    }
+  }
+  const extraForeign = userDnsConfig.extraForeignDns ?? [];
+  for (let i = 0; i < extraForeign.length; i++) {
+    const parsed = parseDnsServerSpec(extraForeign[i]);
+    if (parsed) {
+      dnsServers.push(buildUserDns(`dns-remote-extra-${i + 1}`, parsed, selectedServerTag));
+    }
+  }
 
   // §15 主核测速探测池 DNS server：K 个 dns-probe-exit-k（**223.5.5.5 over DoH:443**，detour=probe-selector-k）。端点
   // （WG/WARP/TS）经 probe-in-k 测速时目标域名 dial 解析穿被测节点隧道 → AliDNS ECS 按出口地理返 IP（geo 正确）。

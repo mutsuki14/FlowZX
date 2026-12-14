@@ -51,14 +51,14 @@ export function isBootstrapDirectDnsIp(ip: string): boolean {
 
 /**
  * 用户自定义 DNS 地址解析（供主进程生成 sing-box dns server + 渲染端校验共用）。
- * 支持 https:// (DoH) / tls:// (DoT) / udp:// / 裸 IP 字面量；裸域名（无 scheme）语义歧义，判非法。
+ * 支持 https:// (DoH) / h3:// (DoH3) / tls:// (DoT) / quic:// (DoQ) / udp:// / 裸 IP 字面量；裸域名（无 scheme）语义歧义，判非法。
  */
 export interface ParsedDnsServer {
-  type: 'https' | 'tls' | 'udp';
+  type: 'https' | 'h3' | 'tls' | 'quic' | 'udp';
   /** 主机名或 IP（IPv6 去方括号） */
   server: string;
   port: number;
-  /** 仅 https，默认 /dns-query */
+  /** 仅 https / h3，默认 /dns-query */
   path?: string;
   /** server 是否为域名（决定 sing-box 是否需要 domain_resolver 引导解析） */
   isDomain: boolean;
@@ -132,7 +132,9 @@ export function parseDnsServerSpec(spec: string | undefined | null): ParsedDnsSe
   };
 
   if (s.startsWith('https://')) return fromUrl('https', 443, true);
+  if (s.startsWith('h3://')) return fromUrl('h3', 443, true);
   if (s.startsWith('tls://')) return fromUrl('tls', 853, false);
+  if (s.startsWith('quic://')) return fromUrl('quic', 853, false);
   if (s.startsWith('udp://')) return fromUrl('udp', 53, false);
 
   // 裸 IP 字面量（无 scheme、无端口）→ UDP:53；去 IPv6 方括号

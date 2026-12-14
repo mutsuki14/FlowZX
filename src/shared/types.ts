@@ -308,6 +308,9 @@ export interface TunModeConfig {
 export interface DnsConfig {
   domesticDns: string; // 国内 DNS，默认 https://doh.pub/dns-query
   foreignDns: string; // 海外 DNS，默认 https://dns.google/dns-query
+  // 额外国内 / 境外 DoH / DoT / DoQ / UDP 服务器列表（用户可添加多个）
+  extraDomesticDns?: string[];
+  extraForeignDns?: string[];
   enableFakeIp: boolean; // 是否启用 FakeIP（systemProxy / TUN 统一生效，纯看此开关，见 usesFakeIp）
   // FakeIP 开关统一一次性迁移标记：存量旧默认 enableFakeIp:false 多非用户意图，
   // migrateFakeIpToggle 按迁移时刻 proxyModeType 写 effective 值（TUN/manual→true、systemProxy→保留）后置 true。

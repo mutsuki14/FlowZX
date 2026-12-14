@@ -92,7 +92,14 @@ export function NetworkSettings() {
   );
   const [speedTestUrl, setSpeedTestUrl] = useState(config?.speedTestUrl || DEFAULT_SPEED_TEST_URL);
   // 字段级校验错误内联（红框 + 红字，取代 toast；系统级/保存失败仍走 toast，与 §6 内联口径一致）。
-  const [dnsError, setDnsError] = useState<{ domesticDns?: boolean; foreignDns?: boolean }>({});
+  const [dnsError, setDnsError] = useState<{
+    domesticDns?: boolean;
+    foreignDns?: boolean;
+    extraDomestic?: boolean;
+    extraForeign?: boolean;
+  }>({});
+  const [extraDomesticInput, setExtraDomesticInput] = useState('');
+  const [extraForeignInput, setExtraForeignInput] = useState('');
   const [speedTestUrlError, setSpeedTestUrlError] = useState(false);
   // P2c DNS 查询超时（毫秒；空 = 用核默认，不下发）。文本态便于「清空即重置默认」与 onBlur 提交。
   const [dnsTimeout, setDnsTimeout] = useState(
@@ -189,6 +196,27 @@ export function NetworkSettings() {
   };
 
   // F1：DNS 改为提交时保存（onBlur），而非逐键 saveConfig（代理运行时逐键会触发全量重启 + 受控回显竞态）。
+  const addExtraDns = (key: 'extraDomesticDns' | 'extraForeignDns', raw: string) => {
+    const trimmed = raw.trim();
+    const errKey = key === 'extraDomesticDns' ? 'extraDomestic' : 'extraForeign';
+    if (!trimmed || !parseDnsServerSpec(trimmed)) {
+      setDnsError((p) => ({ ...p, [errKey]: true }));
+      return;
+    }
+    const existing = config.dnsConfig?.[key] ?? [];
+    if (!existing.includes(trimmed)) {
+      updateDns({ [key]: [...existing, trimmed] });
+    }
+    setDnsError((p) => ({ ...p, [errKey]: false }));
+    if (key === 'extraDomesticDns') setExtraDomesticInput('');
+    else setExtraForeignInput('');
+  };
+
+  const removeExtraDns = (key: 'extraDomesticDns' | 'extraForeignDns', addr: string) => {
+    const existing = config.dnsConfig?.[key] ?? [];
+    updateDns({ [key]: existing.filter((x) => x !== addr) });
+  };
+
   const commitDns = (key: 'domesticDns' | 'foreignDns', raw: string) => {
     const v = raw.trim();
     if (v && !parseDnsServerSpec(v)) {
@@ -359,6 +387,128 @@ export function NetworkSettings() {
             placeholder={t('settings.advanced.foreignDnsPlaceholder')}
           />
           {dnsError.foreignDns && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+        </Srow>
+        <Srow
+          stacked
+          label={t('settings.advanced.extraDomesticDns', '额外国内 DoH / DoT / DoQ 服务器')}
+          desc={t(
+            'settings.advanced.extraDomesticDnsDesc',
+            '支持添加多个 https:// (DoH)、h3:// (DoH3)、tls:// (DoT)、quic:// (DoQ) 或 UDP 服务器'
+          )}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input mono"
+                style={{ flex: 1, ...errBorder(dnsError.extraDomestic) }}
+                value={extraDomesticInput}
+                onChange={(e) => {
+                  setExtraDomesticInput(e.target.value);
+                  if (dnsError.extraDomestic) setDnsError((p) => ({ ...p, extraDomestic: false }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addExtraDns('extraDomesticDns', extraDomesticInput);
+                }}
+                placeholder="https://dns.alidns.com/dns-query / tls://dot.pub / quic://dns.alidns.com"
+              />
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => addExtraDns('extraDomesticDns', extraDomesticInput)}
+              >
+                {t('settings.advanced.extraDnsAdd', '添加')}
+              </button>
+            </div>
+            {dnsError.extraDomestic && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+            {(config.dnsConfig?.extraDomesticDns?.length ?? 0) > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(config.dnsConfig?.extraDomesticDns ?? []).map((addr) => (
+                  <span
+                    key={addr}
+                    className="pill region mono"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    {addr}
+                    <button
+                      type="button"
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        color: 'inherit',
+                        padding: 0,
+                      }}
+                      onClick={() => removeExtraDns('extraDomesticDns', addr)}
+                      aria-label="Remove"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </Srow>
+        <Srow
+          stacked
+          label={t('settings.advanced.extraForeignDns', '额外境外 DoH / DoT / DoQ 服务器')}
+          desc={t(
+            'settings.advanced.extraForeignDnsDesc',
+            '支持添加多个走代理的 https:// (DoH)、h3:// (DoH3)、tls:// (DoT)、quic:// (DoQ) 服务器'
+          )}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input mono"
+                style={{ flex: 1, ...errBorder(dnsError.extraForeign) }}
+                value={extraForeignInput}
+                onChange={(e) => {
+                  setExtraForeignInput(e.target.value);
+                  if (dnsError.extraForeign) setDnsError((p) => ({ ...p, extraForeign: false }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addExtraDns('extraForeignDns', extraForeignInput);
+                }}
+                placeholder="https://1.1.1.1/dns-query / tls://dns.quad9.net / quic://dns.adguard-dns.com"
+              />
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => addExtraDns('extraForeignDns', extraForeignInput)}
+              >
+                {t('settings.advanced.extraDnsAdd', '添加')}
+              </button>
+            </div>
+            {dnsError.extraForeign && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+            {(config.dnsConfig?.extraForeignDns?.length ?? 0) > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(config.dnsConfig?.extraForeignDns ?? []).map((addr) => (
+                  <span
+                    key={addr}
+                    className="pill region mono"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    {addr}
+                    <button
+                      type="button"
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        color: 'inherit',
+                        padding: 0,
+                      }}
+                      onClick={() => removeExtraDns('extraForeignDns', addr)}
+                      aria-label="Remove"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </Srow>
         <Srow
           label={
