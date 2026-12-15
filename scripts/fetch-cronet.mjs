@@ -195,9 +195,14 @@ for (const t of pending) {
     const entry = `${MODULE_PATH}/${t.mod}@${CRONET_VERSION}/${t.lib}`;
     const extractDir = join(work, 'x');
     mkdirSync(extractDir, { recursive: true });
-    execFileSync('unzip', ['-q', '-o', '-j', archive, entry, '-d', extractDir], {
-      stdio: 'inherit',
-    });
+    // Windows hosted runners include 7-Zip but not necessarily Info-ZIP.
+    if (process.platform === 'win32') {
+      execFileSync('7z', ['e', '-y', `-o${extractDir}`, archive, entry], { stdio: 'inherit' });
+    } else {
+      execFileSync('unzip', ['-q', '-o', '-j', archive, entry, '-d', extractDir], {
+        stdio: 'inherit',
+      });
+    }
     const libPath = join(extractDir, t.lib);
     if (!existsSync(libPath)) throw new Error(`解压产物未找到 ${t.lib}（上游模块结构可能变化）`);
 

@@ -161,7 +161,12 @@ for (const t of targets) {
     const extractDir = join(work, 'x');
     mkdirSync(extractDir, { recursive: true });
     if (t.asset.endsWith('.zip')) {
-      execFileSync('unzip', ['-q', '-o', archive, '-d', extractDir], { stdio: 'inherit' });
+      // Windows hosted runners include 7-Zip but not necessarily Info-ZIP.
+      if (process.platform === 'win32') {
+        execFileSync('7z', ['x', '-y', `-o${extractDir}`, archive], { stdio: 'inherit' });
+      } else {
+        execFileSync('unzip', ['-q', '-o', archive, '-d', extractDir], { stdio: 'inherit' });
+      }
     } else {
       execFileSync('tar', ['xzf', archive, '-C', extractDir], { stdio: 'inherit' });
     }

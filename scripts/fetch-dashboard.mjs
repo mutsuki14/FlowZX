@@ -42,7 +42,12 @@ try {
 
   mkdirSync(extractDir, { recursive: true });
   console.log('extracting ...');
-  execFileSync('unzip', ['-q', '-o', zipPath, '-d', extractDir], { stdio: 'inherit' });
+  // Windows hosted runners include 7-Zip but not necessarily Info-ZIP.
+  if (process.platform === 'win32') {
+    execFileSync('7z', ['x', '-y', `-o${extractDir}`, zipPath], { stdio: 'inherit' });
+  } else {
+    execFileSync('unzip', ['-q', '-o', zipPath, '-d', extractDir], { stdio: 'inherit' });
+  }
 
   // zipball 解出单一顶层目录（如 sing-box-dashboard-gh-pages/）；找含 index.html 的目录作为面板根。
   const top = readdirSync(extractDir).map((n) => join(extractDir, n));
