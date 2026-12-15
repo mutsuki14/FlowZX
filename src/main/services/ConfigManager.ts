@@ -129,7 +129,21 @@ export class ConfigManager implements IConfigManager {
   }
 
   /** 如果文件不存在或损坏，返回默认配置。 */
-  async loadConfig(): Promise<UserConfig> {
+  // Serialize disk reads, migrations and writes. Internal migration saves must
+  // use writeConfig directly: the current read already owns the queue.
+  private tail: Promise<void> = Promise.resolve();
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(work);
+    this.tail = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
+  }
+  loadConfig(): Promise<UserConfig> {
+    return this.enqueue(() => this.readConfig());
+  }
+  private async readConfig(strict = false): Promise<UserConfig> {
     void this.sweepStaleTmpFiles(); // 首次加载清扫原子写孤儿 tmp（fire-and-forget，不阻塞）
     try {
       // 检查配置文件是否存在
@@ -157,7 +171,7 @@ export class ConfigManager implements IConfigManager {
       // 旧配置回填 clash_api secret（首次升级时随机生成并持久化，后续稳定，供 external_ui/外部客户端复用）
       if (!config.clashApiSecret) {
         config.clashApiSecret = randomBytes(16).toString('hex');
-        await this.saveConfig(config).catch((e) =>
+        await this.writeConfig(config).catch((e) =>
           this.log('warn', `持久化 clashApiSecret 失败（不阻断）: ${e}`)
         );
       }
@@ -170,7 +184,7 @@ export class ConfigManager implements IConfigManager {
         config.privacyPassword = '';
         try {
           if (!readPrivacyHash()) writePrivacyHash(hashPasswordSync(legacyPlain));
-          await this.saveConfig(config).catch((e) =>
+          await this.writeConfig(config).catch((e) =>
             this.log('warn', `隐私密码迁移后落盘失败（不阻断）: ${e}`)
           );
         } catch (e) {
@@ -206,7 +220,7 @@ export class ConfigManager implements IConfigManager {
       if (!config.appRulesSeeded) {
         config.appRules = seedDefaultAppRules(config.appRules || []);
         config.appRulesSeeded = true;
-        await this.saveConfig(config).catch((e) =>
+        await this.writeConfig(config).catch((e) =>
           this.log('warn', `应用分流默认注入落盘失败（不阻断）: ${e}`)
         );
       }
@@ -220,7 +234,7 @@ export class ConfigManager implements IConfigManager {
           const prev = config.diagnosticCapture.prevLogLevel;
           config.logLevel = prev;
           delete config.diagnosticCapture;
-          await this.saveConfig(config).catch((e) =>
+          await this.writeConfig(config).catch((e) =>
             this.log('warn', `诊断采集还原落盘失败（不阻断）: ${e}`)
           );
           this.log('info', `诊断采集已结束，日志级别还原为 ${prev}`);
@@ -237,6 +251,7 @@ export class ConfigManager implements IConfigManager {
       this.log('error', `配置文件加载失败，使用默认配置: ${errorMessage}`);
 
       const isMissing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      if (strict && !isMissing) throw error;
 
       // 记录详细错误信息
       if (error instanceof SyntaxError) {
@@ -259,7 +274,7 @@ export class ConfigManager implements IConfigManager {
       // 内存返回默认配置让应用能启动，但磁盘真实文件原样保留、下次修复后即可恢复。
       if (isMissing) {
         try {
-          await this.saveConfig(defaultConfig);
+          await this.writeConfig(defaultConfig);
           this.log('info', `默认配置已保存到: ${this.configPath}`);
         } catch (saveError) {
           this.log('error', `保存默认配置失败: ${saveError}`);
@@ -284,7 +299,21 @@ export class ConfigManager implements IConfigManager {
     }
   }
 
-  async saveConfig(config: UserConfig): Promise<void> {
+  saveConfig(config: UserConfig): Promise<void> {
+    return this.enqueue(() => this.writeConfig(config));
+  }
+
+  /** Return null to cancel an obsolete update without writing anything. */
+  updateConfig(change: (current: UserConfig) => UserConfig | null): Promise<UserConfig | null> {
+    return this.enqueue(async () => {
+      const latest = await this.readConfig(true);
+      const next = change(latest);
+      if (next) await this.writeConfig(next);
+      return next;
+    });
+  }
+
+  private async writeConfig(config: UserConfig): Promise<void> {
     // 验证配置
     this.validateConfig(config);
 
@@ -315,22 +344,7 @@ export class ConfigManager implements IConfigManager {
   }
 
   async set(key: keyof UserConfig, value: any): Promise<void> {
-    // 未加载守卫：currentConfig===null（loadConfig 从未成功跑过）时，绝不能用 createDefaultConfig 兜底后
-    // 直接 saveConfig——那会用默认配置整份覆盖磁盘上真实的 config.json，静默清空用户 servers/订阅/规则。
-    // 改为先 loadConfig 加载磁盘真实配置（文件不存在才回落默认，见 loadConfig catch），再改单键落盘。
-    if (!this.currentConfig) {
-      await this.loadConfig();
-    }
-    // loadConfig 必置 currentConfig（成功→磁盘配置；失败→内存默认）；防御性再兜底一层，杜绝 null 解引用。
-    if (!this.currentConfig) {
-      this.currentConfig = this.createDefaultConfig();
-    }
-
-    // 更新配置项
-    (this.currentConfig as any)[key] = value;
-
-    // 保存配置
-    await this.saveConfig(this.currentConfig);
+    await this.updateConfig((latest) => ({ ...latest, [key]: value }));
   }
 
   /** 损坏配置备份用的文件系统安全时间戳（ISO 去掉冒号/点，避免 Windows 非法文件名）。 */
@@ -586,6 +600,19 @@ export class ConfigManager implements IConfigManager {
       );
     }
 
+    if (config.autoSwitchFallbackPool !== undefined) {
+      const ids = new Set(config.servers.map((s) => s.id));
+      config.autoSwitchFallbackPool = Array.isArray(config.autoSwitchFallbackPool)
+        ? [...new Set(config.autoSwitchFallbackPool.filter((id) => ids.has(id)))]
+        : [];
+    }
+    for (const key of ['extraDomesticDns', 'extraForeignDns'] as const) {
+      const specs = config.dnsConfig?.[key];
+      if (config.dnsConfig && specs !== undefined)
+        config.dnsConfig[key] = Array.isArray(specs)
+          ? [...new Set(specs.filter((x) => typeof x === 'string' && x.trim()))]
+          : [];
+    }
     // selectedServerId 校验 + sanitize（'__direct__' 哨兵=全局直连，非真实节点，豁免存在性校验，见 shared/direct-selection）。
     // 悬空/类型非法一律【归 null】而非 throw：上方 sanitize 可能已剔除 selectedServerId 指向的节点（结构非法坏节点 /
     // Tailscale 单节点硬限去重丢弃多余 TS 节点），此时 throw 会走 loadConfig catch → 整配置回落默认致 servers/订阅/
@@ -1031,7 +1058,7 @@ export class ConfigManager implements IConfigManager {
         config.subscriptionProxyPolicy = 'proxy';
       }
       delete legacy.subscriptionUpdateViaProxy; // 消化后删除旧字段
-      await this.saveConfig(config).catch((e) =>
+      await this.writeConfig(config).catch((e) =>
         this.log('warn', `订阅代理策略迁移后落盘失败（不阻断，下次重试）: ${e}`)
       );
     } catch (e) {
@@ -1066,7 +1093,7 @@ export class ConfigManager implements IConfigManager {
         return; // 已迁移（含新装）：幂等跳过，不落盘
       }
       // best-effort 落盘标记；失败不阻断（下次加载重试，期间标记未持久 = 未迁移语义一致）。
-      await this.saveConfig(config).catch((e) =>
+      await this.writeConfig(config).catch((e) =>
         this.log('warn', `FakeIP 开关迁移后落盘失败（不阻断，下次重试）: ${e}`)
       );
     } catch (e) {
@@ -1097,7 +1124,7 @@ export class ConfigManager implements IConfigManager {
         modeType === 'systemproxy' &&
         config.dnsConfig.enableFakeIp === false &&
         config.dnsConfig.fakeIpToggleMigrated === true;
-      await this.saveConfig(config).catch((e) =>
+      await this.writeConfig(config).catch((e) =>
         this.log('warn', `FakeIP-TUN 待纠正评估落盘失败（不阻断，下次重试）: ${e}`)
       );
     } catch (e) {
@@ -1124,7 +1151,7 @@ export class ConfigManager implements IConfigManager {
         dns.nodeResolverSingle = old === 'dnspod' ? 'dnspod' : old === 'system' ? 'system' : 'ali';
       }
       dns.nodeResolverMigrated = true;
-      await this.saveConfig(config).catch((e) =>
+      await this.writeConfig(config).catch((e) =>
         this.log('warn', `节点解析器迁移后落盘失败（不阻断，下次重试）: ${e}`)
       );
     } catch (e) {
@@ -1147,7 +1174,7 @@ export class ConfigManager implements IConfigManager {
     try {
       // 纯逻辑收敛到 shared/tun-defaults#migrateTunDefaults（可单测）；本壳只负责落盘 + 吞异常。
       if (!migrateTunDefaults(config)) return; // 幂等/无变更（含新装）→ 不落盘
-      await this.saveConfig(config).catch((e) =>
+      await this.writeConfig(config).catch((e) =>
         this.log('warn', `TUN 默认值迁移后落盘失败（不阻断，下次重试）: ${e}`)
       );
     } catch (e) {

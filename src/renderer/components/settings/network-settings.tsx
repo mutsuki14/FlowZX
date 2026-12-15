@@ -1,3 +1,5 @@
+import { api } from '@/ipc';
+import type { UserConfig } from '@shared/types';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   AlertDialog,
@@ -204,7 +206,13 @@ export function NetworkSettings() {
       return;
     }
     const existing = config.dnsConfig?.[key] ?? [];
-    if (!existing.includes(trimmed)) {
+    const primary = key === 'extraDomesticDns' ? 'domesticDns' : 'foreignDns';
+    const canonical = (value: string) => JSON.stringify(parseDnsServerSpec(value));
+    if (
+      ![config.dnsConfig?.[primary] || DNS_DEFAULTS[primary], ...existing].some(
+        (x) => canonical(x) === canonical(trimmed)
+      )
+    ) {
       updateDns({ [key]: [...existing, trimmed] });
     }
     setDnsError((p) => ({ ...p, [errKey]: false }));
@@ -972,79 +980,14 @@ export function NetworkSettings() {
         </Srow>
         {config.autoSwitchNode === true && (
           <Srow
+            stacked
             label={t('settings.advanced.autoSwitchFallbackPool', '故障备用节点池')}
             desc={t(
               'settings.advanced.autoSwitchFallbackPoolDesc',
               '指定故障自动切换时的候选节点；留空则默认从全部其他节点中自动测速优选'
             )}
           >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  fontSize: 12,
-                  color: 'hsl(var(--fg-dim))',
-                }}
-              >
-                <span>
-                  {(config.autoSwitchFallbackPool?.length ?? 0) > 0
-                    ? t('settings.advanced.autoSwitchFallbackPoolCount', {
-                        count: config.autoSwitchFallbackPool?.length ?? 0,
-                        defaultValue: '已选 {{count}} 个备用节点',
-                      })
-                    : t(
-                        'settings.advanced.autoSwitchFallbackPoolEmpty',
-                        '未指定（默认使用全部节点）'
-                      )}
-                </span>
-                {(config.autoSwitchFallbackPool?.length ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={() => saveConfig({ ...config, autoSwitchFallbackPool: [] })}
-                  >
-                    {t('settings.advanced.autoSwitchFallbackPoolClear', '清空')}
-                  </button>
-                )}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 6,
-                  maxHeight: 132,
-                  overflowY: 'auto',
-                  padding: 6,
-                  borderRadius: 8,
-                  border: '1px solid hsl(var(--line))',
-                  background: 'hsl(var(--surface-2))',
-                }}
-              >
-                {config.servers.map((srv) => {
-                  const pool = config.autoSwitchFallbackPool ?? [];
-                  const selected = pool.includes(srv.id);
-                  return (
-                    <button
-                      key={srv.id}
-                      type="button"
-                      className={`btn ghost sm${selected ? ' on' : ''}`}
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const next = selected
-                          ? pool.filter((id) => id !== srv.id)
-                          : [...pool, srv.id];
-                        saveConfig({ ...config, autoSwitchFallbackPool: next });
-                      }}
-                    >
-                      {srv.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <FallbackPool config={config} />
           </Srow>
         )}
         <Srow
@@ -1567,5 +1510,155 @@ function NodeResolverSection({
         </button>
       </div>
     </Collapse>
+  );
+}
+
+// Stage changes locally so a bulk edit costs one IPC transaction, not one per node.
+function FallbackPool({ config }: { config: UserConfig }) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState('');
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [draft, setDraft] = useState<Set<string> | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const available = useMemo(() => new Set(config.servers.map((s) => s.id)), [config.servers]);
+  const saved = useMemo(
+    () => new Set(config.autoSwitchFallbackPool),
+    [config.autoSwitchFallbackPool]
+  );
+  const selected = useMemo(
+    () => new Set([...(draft ?? saved)].filter((id) => available.has(id))),
+    [draft, saved, available]
+  );
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return config.servers.filter(
+      (s) =>
+        (!group || s.subscriptionId === group) &&
+        (!selectedOnly || selected.has(s.id)) &&
+        (!q || s.name.toLowerCase().includes(q))
+    );
+  }, [config.servers, group, query, selectedOnly, selected]);
+  useEffect(() => {
+    setOffset(0);
+    if (list.current) list.current.scrollTop = 0;
+  }, [group, query, selectedOnly]);
+  const first = Math.max(0, Math.min(visible.length - 6, Math.floor(offset / 32)) - 2);
+  const write = async (
+    key: 'autoSwitchFallbackPool' | 'autoSwitchPoolPolicy',
+    value: string[] | string | undefined
+  ) => {
+    setBusy(true);
+    try {
+      await api.config.setValue(key, value);
+      await useAppStore.getState().loadConfig();
+      if (key === 'autoSwitchFallbackPool') setDraft(null);
+    } catch {
+      toast.error(t('common.saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const edit = (nodes: typeof visible, invert: boolean) => {
+    const next = new Set(selected);
+    for (const s of nodes) {
+      if (invert && next.has(s.id)) next.delete(s.id);
+      else next.add(s.id);
+    }
+    setDraft(next);
+  };
+  return (
+    <fieldset disabled={busy} style={{ width: '100%', minWidth: 0, display: 'grid', gap: 8 }}>
+      <select
+        className="input"
+        aria-label={t('settings.advanced.autoSwitchFallbackPool')}
+        value={config.autoSwitchPoolPolicy ?? ''}
+        onChange={(e) => void write('autoSwitchPoolPolicy', e.target.value || undefined)}
+      >
+        <option value="">{t('ops.legacy')}</option>
+        <option value="strict">{t('ops.strict')}</option>
+        <option value="preferred">{t('ops.preferred')}</option>
+      </select>
+      <div className="flex gap-2 flex-wrap">
+        <input
+          className="input"
+          placeholder={t('common.search')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          className="input"
+          aria-label={t('common.all')}
+          value={group}
+          onChange={(e) => setGroup(e.target.value)}
+        >
+          <option value="">{t('common.all')}</option>
+          {config.subscriptions?.map((sub) => (
+            <option key={sub.id} value={sub.id}>
+              {sub.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex gap-2 flex-wrap items-center">
+        <label>
+          <input
+            type="checkbox"
+            checked={selectedOnly}
+            onChange={(e) => setSelectedOnly(e.target.checked)}
+          />{' '}
+          {t('ops.selected')} ({selected.size})
+        </label>
+        <button type="button" className="btn ghost sm" onClick={() => edit(visible, false)}>
+          {t('servers.selectAll')}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={() => edit(visible, true)}>
+          {t('ops.invert')}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={() => setDraft(new Set())}>
+          {t('settings.advanced.autoSwitchFallbackPoolClear')}
+        </button>
+      </div>
+      <div
+        ref={list}
+        onScroll={(e) => setOffset(e.currentTarget.scrollTop)}
+        style={{
+          height: 192,
+          overflowY: 'auto',
+          border: '1px solid hsl(var(--line))',
+          borderRadius: 8,
+        }}
+      >
+        <div style={{ height: visible.length * 32, paddingTop: first * 32 }}>
+          {visible.slice(first, first + 12).map((s) => (
+            <label key={s.id} className="flex items-center gap-2 px-2" style={{ height: 32 }}>
+              <input
+                type="checkbox"
+                checked={selected.has(s.id)}
+                onChange={() => edit([s], true)}
+              />
+              <span className="truncate">{s.name}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="btn primary sm"
+          disabled={!draft && saved.size === selected.size}
+          onClick={() => void write('autoSwitchFallbackPool', [...selected])}
+        >
+          {t('common.save')}
+        </button>
+        {draft && (
+          <button type="button" className="btn ghost sm" onClick={() => setDraft(null)}>
+            {t('common.cancel')}
+          </button>
+        )}
+      </div>
+    </fieldset>
   );
 }

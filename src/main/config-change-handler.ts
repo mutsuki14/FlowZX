@@ -51,6 +51,7 @@ export function registerConfigChangeListener(deps: ConfigChangeDeps): void {
     async (changedConfig?: { logLevel?: LogLevel }) => {
       const proxyManager = getProxyManager();
       const autoSwitchService = getAutoSwitchService();
+      autoSwitchService?.cancelPending();
       const coreUpdateScheduler = getCoreUpdateScheduler();
       // 语言热同步：据最新 config.language（configManager 缓存）重设主进程 i18n，必须在下方 updateTrayMenuState
       // 之前——托盘菜单经 mt() 取文案，先切语言再重渲染才能立即以新语言呈现（用户在设置页改语言即时生效，无需重启 app）。
@@ -75,6 +76,7 @@ export function registerConfigChangeListener(deps: ConfigChangeDeps): void {
         try {
           const latestConfig = await configManager.loadConfig();
           if (latestConfig.disableAutoRestartOnConfigChange === true) {
+            proxyManager.trackDeferredSettings(latestConfig);
             logManager.addLog(
               'info',
               '已开启「修改设置时不自动重启内核」，配置已保存，将在下次手动重连或重启内核后生效',
@@ -82,6 +84,7 @@ export function registerConfigChangeListener(deps: ConfigChangeDeps): void {
             );
           } else {
             await proxyManager.switchMode(latestConfig);
+            proxyManager.trackDeferredSettings(latestConfig);
             logManager.addLog('info', 'Applied configuration change', 'Main');
           }
 

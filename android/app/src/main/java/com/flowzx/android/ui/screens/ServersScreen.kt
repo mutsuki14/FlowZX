@@ -84,6 +84,13 @@ import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.launch
 
+private class IndexedNode(val node: ServerNode) {
+    val name = node.name.lowercase()
+    val protocol = node.protocol.lowercase()
+    val address = node.address.lowercase()
+    val region = detectRegionBadge(node.name)
+}
+
 private enum class NodeSortMode(val label: String) {
     DEFAULT("默认"),
     LATENCY("延迟升序"),
@@ -128,32 +135,25 @@ fun ServersScreen(repository: FlowzxRepository) {
         }
     }
 
-    val availableRegions = remember(groupFiltered) {
-        groupFiltered.mapNotNull { detectRegionBadge(it.name) }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
+    val indexed = remember(groupFiltered) { groupFiltered.map(::IndexedNode) }
+    val availableRegions = remember(indexed) {
+        indexed.mapNotNull { it.region }.groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }
     }
-
-    val displayNodes = remember(groupFiltered, searchQuery, selectedRegion, sortMode) {
+    val displayNodes = remember(indexed, searchQuery, selectedRegion, sortMode) {
         val q = searchQuery.trim().lowercase()
-        val filtered = groupFiltered.filter { n ->
-            val matchRegion = selectedRegion == null || detectRegionBadge(n.name) == selectedRegion
-            val matchQuery = q.isEmpty() ||
-                n.name.lowercase().contains(q) ||
-                n.protocol.lowercase().contains(q) ||
-                n.address.lowercase().contains(q)
-            matchRegion && matchQuery
+        val filtered = indexed.filterTo(ArrayList()) {
+            (selectedRegion == null || it.region == selectedRegion) &&
+                (q.isEmpty() || q in it.name || q in it.protocol || q in it.address)
         }
-        val sorted = when (sortMode) {
-            NodeSortMode.DEFAULT -> filtered
-            NodeSortMode.LATENCY -> filtered.sortedBy { it.latencyMs ?: Int.MAX_VALUE }
-            NodeSortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
-            NodeSortMode.PROTOCOL -> filtered.sortedBy { it.protocol.lowercase() }
-        }
-        // Pinned nodes always stay on top
-        sorted.sortedByDescending { it.pinned }
+        val pinned = compareByDescending<IndexedNode> { it.node.pinned }
+        filtered.sortWith(when (sortMode) {
+            NodeSortMode.DEFAULT -> pinned
+            NodeSortMode.LATENCY -> pinned.thenBy { it.node.latencyMs ?: Int.MAX_VALUE }
+            NodeSortMode.NAME -> pinned.thenBy { it.name }
+            NodeSortMode.PROTOCOL -> pinned.thenBy { it.protocol }
+        })
+        filtered.map { it.node }
     }
 
     val activeSub = remember(subscriptions, selectedGroup) {

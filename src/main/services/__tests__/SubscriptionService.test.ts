@@ -1084,3 +1084,23 @@ describe('§16.3.4 条件 GET / 304 短路', () => {
     await expect(svc.fetchSubscription('https://sub.example.com/x', SUB_ID)).rejects.toThrow(/304/);
   });
 });
+
+it('matches large reversed duplicate fingerprint pools and reserves later exact matches', () => {
+  const old = Array.from(
+    { length: 5000 },
+    (_, i) =>
+      ({
+        id: `id${i}`,
+        name: `node${i}`,
+        protocol: 'http',
+        address: 'a.test',
+        port: 8080,
+      }) as ServerConfig
+  );
+  const next = old.map((s) => ({ ...s, id: 'new' + s.id })).reverse();
+  const out = SubscriptionService.reconcileServers(old, next, 'now');
+  expect(out.contentChanged).toBe(false);
+  expect(out.servers.map((s) => s.id)).toEqual(old.map((s) => s.id).reverse());
+  next[0].name = 'renamed';
+  expect(SubscriptionService.reconcileServers(old, next, 'now').servers[0].id).toBe('id4999');
+});

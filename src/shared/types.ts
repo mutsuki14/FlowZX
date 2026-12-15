@@ -449,7 +449,8 @@ export interface UserConfig {
   privacyPassword?: string; // 隐私模式解锁密码
   autoSwitchNode?: boolean;
   // 故障自动切换的备用节点池（ServerConfig.id 列表）。空或未设置 = 默认从全部其他节点中优选。
-  autoSwitchFallbackPool?: string[]; // 节点故障时自动切换到可用节点
+  autoSwitchFallbackPool?: string[];
+  autoSwitchPoolPolicy?: 'strict' | 'preferred';
   interruptConnectionsOnSwitch?: boolean; // 切换节点时中断现有连接、强制在新节点重建（默认 true=切换即断旧连接；显式 false=优雅切换，现有连接保留至自然关闭）
   // §2 待应用差集：节点配置变更后是否立即重启内核应用（默认 false=OFF=进「待应用」差集、动作条一键应用/被选中时才补全；
   // true=ON=每次节点增/改/删即刻去抖重启，兼作自动订阅刷新的 auto-apply 调度器）。仅节点集/参数变更受此门控，

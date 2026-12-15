@@ -104,7 +104,7 @@ export function registerProxyHandlers(
   registerIpcHandler<void, ProxyStatus>(
     IPC_CHANNELS.PROXY_GET_STATUS,
     async (_event: IpcMainInvokeEvent) => {
-      return proxyManager.getStatus();
+      return { ...proxyManager.getStatus(), runtime: proxyManager.runtimeSnapshot?.() };
     }
   );
 

@@ -1,3 +1,5 @@
+import { cidrContains } from './ip';
+
 /**
  * PC 端规则命中诊断器（纯函数，主进程与渲染端共用）。
  * 自上而下按顺序评估自定义规则，返回首条命中的规则及最终动作；未命中则返回兜底路由。
@@ -33,12 +35,13 @@ function matchSingleRule(query: string, lowerQuery: string, rule: MatchableRule)
       } catch {
         return false;
       }
-    case 'ip_cidr': {
-      const base = v.split('/')[0];
-      if (lowerQuery === base) return true;
-      const prefix = base.slice(0, base.lastIndexOf('.') + 1);
-      return prefix.length > 1 && lowerQuery.startsWith(prefix);
-    }
+    case 'ip_cidr':
+      // An address (not another range) against a single strict CIDR or host.
+      return (
+        /^[a-f0-9:.]+$/.test(lowerQuery) &&
+        /^[a-f0-9:.]+(?:\/(?:0|[1-9]\d{0,2}))?$/.test(v) &&
+        cidrContains(v, lowerQuery)
+      );
     case 'process_name':
       return lowerQuery === v || lowerQuery.endsWith(`/${v}`) || lowerQuery.endsWith(`\\${v}`);
     default:

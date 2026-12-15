@@ -8,6 +8,18 @@ export interface ProxyStatus {
   error?: string;
   errorCode?: ProxyErrorCode;
   currentServer?: ServerConfig;
+  pendingSettings?: boolean;
+  runtime?: {
+    heapMB: number;
+    active: number;
+    phase: 'off' | 'ready' | 'testing' | 'cooldown';
+    history: {
+      at: number;
+      result: 'switched' | 'unavailable' | 'cancelled' | 'failed' | 'empty';
+      serverId?: string;
+      latency?: number;
+    }[];
+  };
 }
 
 // ============================================================================

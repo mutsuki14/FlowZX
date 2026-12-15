@@ -192,3 +192,22 @@ describe('set() 未加载守卫（不以默认配置覆盖磁盘真实配置）'
     expect(after.selectedServerId).toBe('keep-me');
   });
 });
+
+it('serializes concurrent updates and recovers after a rejected transaction', async () => {
+  const p = path.join(TMP, 'queue.json');
+  const cm = new ConfigManager(p);
+  fs.writeFileSync(p, JSON.stringify(makeConfig({ servers: [goodServer({ id: 'live' })] as any })));
+  await expect(
+    cm.updateConfig(() => {
+      throw new Error('cancel');
+    })
+  ).rejects.toThrow('cancel');
+  await Promise.all([
+    cm.set('autoSwitchFallbackPool', ['live', 'gone', 'live']),
+    cm.set('disableAutoRestartOnConfigChange', true),
+  ]);
+  expect(JSON.parse(fs.readFileSync(p, 'utf8'))).toMatchObject({
+    autoSwitchFallbackPool: ['live'],
+    disableAutoRestartOnConfigChange: true,
+  });
+});

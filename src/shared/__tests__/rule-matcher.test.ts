@@ -33,3 +33,20 @@ describe('shared/rule-matcher', () => {
     expect(matchCustomRule('C:\\Program Files\\WeChat\\WeChat.exe', rules).rule?.id).toBe('7');
   });
 });
+
+it.each([
+  ['10.0.0.1/32', '10.0.0.2', false],
+  ['10.0.0.0/8', '10.1.2.3', true],
+  ['0.0.0.0/0', '255.255.255.255', true],
+  ['2001:db8::/32', '2001:db8::1', true],
+  ['::1/128', '::2', false],
+  ['::/0', '10.0.0.1', false],
+  ['::/129', '::', false],
+  ['10.1.0.0/', '10.1.0.1', false],
+  ['10.1.0.0/8/4', '10.1.0.1', false],
+] as const)('CIDR %s against %s', (value, query, matched) => {
+  expect(
+    matchCustomRule(query, [{ value, type: 'ip_cidr', enabled: true, id: 'ip', action: 'direct' }])
+      .matched
+  ).toBe(matched);
+});

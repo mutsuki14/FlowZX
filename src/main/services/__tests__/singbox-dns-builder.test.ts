@@ -511,3 +511,44 @@ describe('buildDnsConfig — §15 主核测速探测池', () => {
     expect(catchAllIdx).toBeGreaterThan(probeIdx);
   });
 });
+
+describe('ordered DNS fallbacks', () => {
+  for (const proxyMode of ['global', 'smart'] as const)
+    for (const enableFakeIp of [false, true]) {
+      it(`${proxyMode} FakeIP=${enableFakeIp} keeps fallback conditions and detours`, () => {
+        const config = baseConfig([], null);
+        config.proxyMode = proxyMode;
+        Object.assign(config.dnsConfig!, {
+          enableFakeIp,
+          resolveNodeDomainsAhead: false,
+          extraDomesticDns: ['tls://a.test', 'tls://a.test', 'bad'],
+          extraForeignDns: ['quic://b.test', 'h3://c.test'],
+        });
+        const dns = build(config);
+        expect(dns.servers.filter((s) => s.tag.includes('-extra-'))).toHaveLength(3);
+        expect(dns.servers.find((s) => s.tag === 'dns-remote-extra-1')?.detour).toBe(
+          'proxy-selector'
+        );
+        const rules = dns.rules!;
+        expect(rules.some((r) => r.server === 'dns-domestic-extra-1')).toBe(true);
+        const tags = new Set<string>();
+        for (const [i, r] of rules.entries())
+          if (r.action === 'evaluate') {
+            expect(tags.has(r.tag!)).toBe(false);
+            tags.add(r.tag!);
+            expect(rules[i + 1]).toEqual({
+              match_response: r.tag,
+              action: 'respond',
+              response_rcode: 'NOERROR',
+            });
+            expect(rules[i + 2]).toEqual({
+              match_response: r.tag,
+              action: 'respond',
+              response_rcode: 'NXDOMAIN',
+            });
+            expect(rules[i + 3].query_type).toEqual(r.query_type);
+          }
+        if (!enableFakeIp) expect(rules.some((r) => r.server === 'dns-remote-extra-2')).toBe(true);
+      });
+    }
+});

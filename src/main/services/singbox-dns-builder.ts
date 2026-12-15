@@ -186,20 +186,30 @@ export function buildDnsConfig(
   ];
 
   // 用户额外添加的多个国内 / 境外 DoH / DoT / DoQ 服务器
-  const extraDomestic = userDnsConfig.extraDomesticDns ?? [];
-  for (let i = 0; i < extraDomestic.length; i++) {
-    const parsed = parseDnsServerSpec(extraDomestic[i]);
-    if (parsed) {
-      dnsServers.push(buildUserDns(`dns-domestic-extra-${i + 1}`, parsed));
+  const backups = new Map<string, string[]>();
+  const addBackups = (
+    primary: string,
+    base: ParsedDnsServer,
+    specs?: string[],
+    detour?: string
+  ) => {
+    if (!Array.isArray(specs)) return;
+    const seen = new Set([JSON.stringify(buildUserDns('', base))]);
+    const tags: string[] = [];
+    for (const spec of specs) {
+      const parsed = typeof spec === 'string' && parseDnsServerSpec(spec);
+      if (!parsed) continue;
+      const key = JSON.stringify(buildUserDns('', parsed));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tag = `${primary}-extra-${tags.length + 1}`;
+      tags.push(tag);
+      dnsServers.push(buildUserDns(tag, parsed, detour));
     }
-  }
-  const extraForeign = userDnsConfig.extraForeignDns ?? [];
-  for (let i = 0; i < extraForeign.length; i++) {
-    const parsed = parseDnsServerSpec(extraForeign[i]);
-    if (parsed) {
-      dnsServers.push(buildUserDns(`dns-remote-extra-${i + 1}`, parsed, selectedServerTag));
-    }
-  }
+    if (tags.length) backups.set(primary, tags);
+  };
+  addBackups('dns-domestic', domestic, userDnsConfig.extraDomesticDns);
+  addBackups('dns-remote', foreign, userDnsConfig.extraForeignDns, selectedServerTag);
 
   // §15 主核测速探测池 DNS server：K 个 dns-probe-exit-k（**223.5.5.5 over DoH:443**，detour=probe-selector-k）。端点
   // （WG/WARP/TS）经 probe-in-k 测速时目标域名 dial 解析穿被测节点隧道 → AliDNS ECS 按出口地理返 IP（geo 正确）。
@@ -836,6 +846,30 @@ export function buildDnsConfig(
     } as SingBoxDnsRule);
   }
 
-  dnsConfig.rules = dnsRules;
+  // sing-box 1.14: evaluate only the original route's matches. Each response
+  // has a unique tag so unrelated rules can never consume a previous answer.
+  // NXDOMAIN is authoritative, not a reason to try another resolver.
+  const expanded: SingBoxDnsRule[] = [];
+  const appendRoute = (rule: SingBoxDnsRule) => {
+    const primary = rule.server;
+    const pool = primary && backups.get(primary);
+    if (!primary || !pool || (rule.action && rule.action !== 'route')) {
+      expanded.push(rule);
+      return;
+    }
+    let server = primary;
+    for (const next of pool) {
+      const tag = `fallback-${expanded.length}`;
+      expanded.push({ ...rule, server, action: 'evaluate', tag });
+      for (const response_rcode of ['NOERROR', 'NXDOMAIN']) {
+        expanded.push({ match_response: tag, response_rcode, action: 'respond' });
+      }
+      server = next;
+    }
+    expanded.push({ ...rule, server });
+  };
+  for (const rule of dnsRules) appendRoute(rule);
+  if (dnsConfig.final && backups.has(dnsConfig.final)) appendRoute({ server: dnsConfig.final });
+  dnsConfig.rules = expanded;
   return dnsConfig;
 }

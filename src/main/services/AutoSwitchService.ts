@@ -15,6 +15,7 @@
  * 注意：同一时刻只允许一个换节点操作在进行，防止并发切换。
  */
 
+import type { ProxyStatus, ServerConfig } from '../../shared/types';
 import * as net from 'net';
 import * as http from 'http';
 import { EventEmitter } from 'events';
@@ -45,6 +46,35 @@ export class AutoSwitchService extends EventEmitter {
   private isSwitching = false;
   private lastSwitchTime = 0;
   private enabled = false;
+  private generation = 0;
+  private checking = false;
+  private readonly probes = new Set<() => void>();
+  private readonly history: NonNullable<ProxyStatus['runtime']>['history'] = [];
+
+  snapshot(): NonNullable<ProxyStatus['runtime']> {
+    const cooling =
+      Date.now() - this.lastSwitchTime < SWITCH_COOLDOWN_MS ||
+      (this.breakerTrippedAt > 0 && Date.now() - this.breakerTrippedAt < BREAKER_COOLDOWN_MS);
+    return {
+      heapMB: Math.round(process.memoryUsage().heapUsed / 1048576),
+      active: this.probes.size,
+      phase: !this.enabled ? 'off' : this.isSwitching ? 'testing' : cooling ? 'cooldown' : 'ready',
+      history: this.history.slice(),
+    };
+  }
+  cancelPending(): void {
+    this.generation++;
+    this.consecutiveFailures = 0;
+    for (const cancel of this.probes) cancel();
+  }
+  private record(
+    result: (typeof this.history)[number]['result'],
+    serverId?: string,
+    latency?: number
+  ): void {
+    this.history.unshift({ at: Date.now(), result, serverId, latency });
+    if (this.history.length > 10) this.history.pop();
+  }
   // 熔断状态：连续自动切换次数 + 熔断触发时刻
   private consecutiveSwitches = 0;
   private breakerTrippedAt = 0;
@@ -73,6 +103,7 @@ export class AutoSwitchService extends EventEmitter {
   disable(): void {
     if (!this.enabled) return;
     this.enabled = false;
+    this.cancelPending();
     this.stopHeartbeat();
     this.logManager.addLog('info', '自动换节点已禁用', 'AutoSwitch');
   }
@@ -86,9 +117,15 @@ export class AutoSwitchService extends EventEmitter {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      this.runHeartbeat().catch((e) => {
-        this.logManager.addLog('warn', `心跳检测异常: ${e}`, 'AutoSwitch');
-      });
+      if (this.checking) return;
+      this.checking = true;
+      this.runHeartbeat()
+        .finally(() => {
+          this.checking = false;
+        })
+        .catch((e) => {
+          this.logManager.addLog('warn', `心跳检测异常: ${e}`, 'AutoSwitch');
+        });
     }, HEARTBEAT_INTERVAL_MS);
   }
 
@@ -103,8 +140,9 @@ export class AutoSwitchService extends EventEmitter {
     if (!this.enabled || this.isSwitching) return;
 
     // 代理没在运行时不需要检测
+    const generation = this.generation;
     const status = this.proxyManager.getStatus();
-    if (!status?.running) {
+    if (!status?.running || status.pendingSettings) {
       this.consecutiveFailures = 0;
       return;
     }
@@ -119,6 +157,7 @@ export class AutoSwitchService extends EventEmitter {
     const httpPort = localProxyPort(config);
     const alive = await this.checkProxyConnectivity(httpPort);
 
+    if (!this.enabled || generation !== this.generation) return;
     if (alive) {
       if (this.consecutiveFailures > 0) {
         this.logManager.addLog(
@@ -140,14 +179,14 @@ export class AutoSwitchService extends EventEmitter {
 
       if (this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         this.consecutiveFailures = 0;
-        await this.triggerSwitch('连通性检测');
+        await this.triggerSwitch('连通性检测', server.id);
       }
     }
   }
 
   // ─── 换节点逻辑 ──────────────────────────────────────────────────────────
 
-  private async triggerSwitch(reason: string): Promise<void> {
+  private async triggerSwitch(reason: string, expectedId: string): Promise<void> {
     if (this.isSwitching) {
       this.logManager.addLog('info', '换节点操作已在进行中，跳过', 'AutoSwitch');
       return;
@@ -180,63 +219,51 @@ export class AutoSwitchService extends EventEmitter {
     this.isSwitching = true;
     this.lastSwitchTime = now;
 
+    const generation = this.generation;
+    const cancelled = () => !this.enabled || generation !== this.generation;
     try {
       const config = await this.configManager.loadConfig();
-      const currentId = config.selectedServerId;
-
-      // 若用户配置了故障备用节点池且池内有除当前节点外的有效节点，则优先仅在备用池内测速优选；
-      // 未配置或池内节点已全部失效/被删时，平滑回落到全部其他节点。
-      const poolIds = config.autoSwitchFallbackPool;
-      const poolSet = Array.isArray(poolIds) && poolIds.length > 0 ? new Set(poolIds) : null;
-      const poolCandidates = poolSet
-        ? config.servers.filter((s) => s.id !== currentId && poolSet.has(s.id))
-        : [];
-      const usingPool = poolCandidates.length > 0;
-      const candidates = usingPool
-        ? poolCandidates
-        : config.servers.filter((s) => s.id !== currentId);
-      if (candidates.length === 0) {
-        this.logManager.addLog('warn', '没有其他可用节点，无法自动切换', 'AutoSwitch');
-        return;
-      }
-
-      this.logManager.addLog(
-        'info',
-        `[${reason}] 开始对${usingPool ? '备用节点池 ' : ' '}${candidates.length} 个候选节点测速...`,
-        'AutoSwitch'
-      );
-
-      // 并行对所有候选节点做 TCP Ping + 延迟测量
-      const results = await Promise.all(
-        candidates.map(async (server) => {
-          const latency = await this.measureLatency(server.address, server.port);
-          return { server, latency };
-        })
-      );
-
-      // 过滤掉不可达的节点，按延迟排序
-      const available = results
-        .filter((r) => r.latency !== null)
-        .sort((a, b) => (a.latency as number) - (b.latency as number));
-
-      if (available.length === 0) {
-        this.logManager.addLog('warn', '所有候选节点均不可达，无法自动切换', 'AutoSwitch');
-        return;
-      }
-
-      const best = available[0];
-      this.logManager.addLog(
-        'info',
-        `选中最优节点: ${best.server.name} (${best.latency}ms)`,
-        'AutoSwitch'
-      );
-
-      // 切换配置（先落盘，保证 UI/重启都用新选中节点）
-      const newConfig = { ...config, selectedServerId: best.server.id };
-      await this.configManager.saveConfig(newConfig);
-
-      // 优先经 clash_api 热切换（switchMode 内部 canHotSwitch，失败/不适用自动退回重启）
+      if (cancelled() || config.selectedServerId !== expectedId || !config.autoSwitchNode)
+        return this.record('cancelled');
+      const pool = new Set(config.autoSwitchFallbackPool ?? []);
+      const strict = config.autoSwitchPoolPolicy === 'strict';
+      const other = config.servers.filter((s) => s.id !== expectedId);
+      const preferred = other.filter((s) => pool.has(s.id));
+      const remaining = other.filter((s) => !pool.has(s.id));
+      // Legacy (unset) only falls back for an empty/stale pool. Strict never
+      // expands an empty selection, even after deleting the last pool member.
+      const allowOthers =
+        !strict && (!preferred.length || config.autoSwitchPoolPolicy === 'preferred');
+      if (!preferred.length && (!allowOthers || !remaining.length)) return this.record('empty');
+      let best = await this.rank(preferred, cancelled);
+      if (!best && allowOthers && !cancelled()) best = await this.rank(remaining, cancelled);
+      if (cancelled()) return this.record('cancelled');
+      if (!best) return this.record('unavailable');
+      const winner = best.server;
+      const newConfig = await this.configManager.updateConfig((latest) => {
+        const status = this.proxyManager.getStatus();
+        const target = latest.servers.find((s) => s.id === winner.id);
+        if (
+          cancelled() ||
+          !status.running ||
+          status.pendingSettings ||
+          this.proxyManager.isLifecycleBusy() ||
+          !latest.autoSwitchNode ||
+          latest.selectedServerId !== expectedId ||
+          (status.currentServer && status.currentServer.id !== expectedId) ||
+          latest.autoSwitchPoolPolicy !== config.autoSwitchPoolPolicy ||
+          JSON.stringify(latest.autoSwitchFallbackPool) !==
+            JSON.stringify(config.autoSwitchFallbackPool) ||
+          !target ||
+          target.address !== winner.address ||
+          target.port !== winner.port
+        )
+          return null;
+        return { ...latest, selectedServerId: winner.id };
+      });
+      if (!newConfig || cancelled()) return this.record('cancelled');
       await this.proxyManager.switchMode(newConfig);
+      this.record('switched', winner.id, best.latency);
 
       // 计入熔断窗口：连续切换达上限则触发熔断（由后续心跳恢复来复位）
       this.consecutiveSwitches++;
@@ -257,6 +284,7 @@ export class AutoSwitchService extends EventEmitter {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.record('failed');
       // 内核替换窗口期 switchMode 被 core-swap 门控瞬态拒绝（CORE_UPDATE_IN_PROGRESS），非真实失败，降级避免日志噪音
       if ((err as any)?.code === ProxyErrorCode.CORE_UPDATE_IN_PROGRESS) {
         this.logManager.addLog('debug', `自动换节点因内核更新中暂缓: ${msg}`, 'AutoSwitch');
@@ -325,24 +353,52 @@ export class AutoSwitchService extends EventEmitter {
   /**
    * 测量延迟（毫秒）
    */
-  private measureLatency(host: string, port: number): Promise<number | null> {
+  private async rank(servers: ServerConfig[], cancelled: () => boolean) {
+    let next = 0;
+    const deadline = Date.now() + 12000;
+    type Result = { server: ServerConfig; latency: number; index: number };
+    const faster = (a: Result | null, b: Result | null) =>
+      !a || (b && (b.latency < a.latency || (b.latency === a.latency && b.index < a.index)))
+        ? b
+        : a;
+    const worker = async () => {
+      let best: Result | null = null;
+      while (!cancelled() && next < servers.length && Date.now() < deadline) {
+        const index = next++;
+        const server = servers[index];
+        const latency = await this.measureLatency(
+          server.address,
+          server.port,
+          Math.max(1, Math.min(PING_TIMEOUT_MS, deadline - Date.now()))
+        );
+        if (latency !== null) best = faster(best, { server, latency, index });
+      }
+      return best;
+    };
+    const results = await Promise.all(Array.from({ length: Math.min(16, servers.length) }, worker));
+    return results.reduce<Result | null>(faster, null);
+  }
+
+  private measureLatency(host: string, port: number, budget: number): Promise<number | null> {
     return new Promise((resolve) => {
       const start = Date.now();
       const socket = new net.Socket();
-      socket.setTimeout(PING_TIMEOUT_MS);
-      socket.on('connect', () => {
+      const finish = (ms: number | null) => {
+        if (!this.probes.delete(cancel)) return;
+        clearTimeout(timer);
         socket.destroy();
-        resolve(Date.now() - start);
-      });
-      socket.on('error', () => {
-        socket.destroy();
-        resolve(null);
-      });
-      socket.on('timeout', () => {
-        socket.destroy();
-        resolve(null);
-      });
-      socket.connect(port, host);
+        resolve(ms);
+      };
+      const cancel = () => finish(null);
+      const timer = setTimeout(cancel, budget);
+      this.probes.add(cancel);
+      socket.once('connect', () => finish(Date.now() - start));
+      socket.once('error', cancel);
+      try {
+        socket.connect(port, host);
+      } catch {
+        cancel();
+      }
     });
   }
 

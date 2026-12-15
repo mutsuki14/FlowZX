@@ -596,3 +596,21 @@ describe('ProxyManager.planHotSwitch 全局 route 投影 guard', () => {
     expect(svc.planHotSwitch(cfg(list, ONLYSUB)).kind).toBe('none');
   });
 });
+
+it('tracks deferred settings, not scheduling preferences; clears reverted edits', () => {
+  const svc = makeSvc();
+  const current = makeConfig();
+  svc.currentConfig = current;
+  svc.trackDeferredSettings({
+    ...current,
+    disableAutoRestartOnConfigChange: true,
+    autoSwitchFallbackPool: ['a'],
+  });
+  expect(svc.pendingSettings).toBe(false);
+  svc.trackDeferredSettings({ ...current, enableIPv6: !current.enableIPv6 });
+  expect(svc.pendingSettings).toBe(true);
+  svc.trackDeferredSettings({ ...current, customRules: [extRule('r1', NODE_A, ['changed.test'])] });
+  expect(svc.pendingSettings).toBe(true);
+  svc.trackDeferredSettings(current);
+  expect(svc.pendingSettings).toBe(false);
+});

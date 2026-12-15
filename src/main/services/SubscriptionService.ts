@@ -303,11 +303,14 @@ export class SubscriptionService {
       return countA === countB;
     };
     const oldBuckets = new Map<string, ServerConfig[]>();
+    const collisions = new Map<string, ServerConfig[]>();
     for (const s of oldServers) {
       const key = SubscriptionService.serverFingerprint(s);
       const bucket = oldBuckets.get(key);
-      if (bucket) bucket.push(s);
-      else oldBuckets.set(key, [s]);
+      if (bucket) {
+        if (bucket.length === 1) collisions.set(key, bucket);
+        bucket.push(s);
+      } else oldBuckets.set(key, [s]);
     }
 
     // 第一遍：按指纹配对，记「本批解析期 id → 落盘 id」（命中沿用旧 id）。
@@ -315,16 +318,39 @@ export class SubscriptionService {
     // 否则订阅重排后同指纹节点按顺序互换 id，名字 / 链式前置（detour）随之互换，无实质变化也判「有变化」而重启。
     // 只在同指纹候选间择优，指纹仍不含 name：改名照常命中（落到按序配对），指纹唯一时结果与纯按序完全相同。
     const keys = fetchedServers.map((ns) => SubscriptionService.serverFingerprint(ns));
+    // Only build a second index for collisions. Reverse pushes allow FIFO
+    // matching with O(1) pops while reserving exact names before renames.
+    const names = new Map<string, Map<string, ServerConfig[]>>();
+    for (const [key, bucket] of collisions) {
+      const index = new Map<string, ServerConfig[]>();
+      for (let i = bucket.length - 1; i >= 0; i--) {
+        const old = bucket[i];
+        const queue = index.get(old.name);
+        if (queue) queue.push(old);
+        else index.set(old.name, [old]);
+      }
+      names.set(key, index);
+    }
+    const reserved = new Set<ServerConfig>();
     const sameNameOld = fetchedServers.map((ns, i) => {
       const bucket = oldBuckets.get(keys[i]);
-      const j = bucket ? bucket.findIndex((o) => o.name === ns.name) : -1;
-      return bucket && j >= 0 ? bucket.splice(j, 1)[0] : undefined;
+      if (!bucket?.length) return undefined;
+      if (bucket.length === 1) return bucket[0].name === ns.name ? bucket.pop() : undefined;
+      const old = names.get(keys[i])?.get(ns.name)?.pop();
+      if (old) reserved.add(old);
+      return old;
     });
+    for (const bucket of collisions.values()) {
+      let write = 0;
+      for (const old of bucket) if (!reserved.has(old)) bucket[write++] = old;
+      bucket.length = write;
+      bucket.reverse();
+    }
     const pairs: { ns: ServerConfig; old?: ServerConfig }[] = [];
     const finalId = new Map<string, string>();
     fetchedServers.forEach((ns, i) => {
       const bucket = oldBuckets.get(keys[i]);
-      const old = sameNameOld[i] ?? (bucket && bucket.length > 0 ? bucket.shift() : undefined);
+      const old = sameNameOld[i] ?? bucket?.pop();
       pairs.push({ ns, old });
       finalId.set(ns.id, old ? old.id : ns.id);
     });
@@ -357,7 +383,8 @@ export class SubscriptionService {
     }
 
     const leftover: ServerConfig[] = [];
-    for (const bucket of oldBuckets.values()) leftover.push(...bucket);
+    for (const bucket of oldBuckets.values())
+      for (let i = bucket.length - 1; i >= 0; i--) leftover.push(bucket[i]);
     const deletedIds = new Set(leftover.map((s) => s.id));
     const contentChanged = added > 0 || leftover.length > 0 || anyContentChanged;
     return { servers: kept, added, updated, deleted: leftover.length, deletedIds, contentChanged };

@@ -125,7 +125,6 @@ export function useUnlockDetection(): UnlockState {
       cancelled = true;
     };
     // 挂载判一次即可；依赖恒稳，无需重跑。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return { results, running, checkedAt, egress, cooldown, run };

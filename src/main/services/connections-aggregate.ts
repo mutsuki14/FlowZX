@@ -47,7 +47,11 @@ export function aggregateConnections(
   at: number,
   topN: number = TOPOLOGY_TOP_N
 ): ConnectionsAggregate {
-  const hostMap = new Map<string, { count: number; flows: Map<string, number> }>();
+  // Intrusive lists of input indices (one-based, zero = end). This keeps
+  // encounter order without allocating a Map for every low-volume host.
+  type Host = { name: string; count: number; head: number; tail: number };
+  const next = new Uint32Array(conns.length + 1);
+  const hostMap = new Map<string, Host>();
   const outboundTotals = new Map<string, number>();
 
   for (let i = 0; i < conns.length; i++) {
@@ -62,34 +66,38 @@ export function aggregateConnections(
     }
     let h = hostMap.get(name);
     if (!h) {
-      h = { count: 0, flows: new Map() };
+      h = { name, count: 0, head: i + 1, tail: i + 1 };
       hostMap.set(name, h);
+    } else {
+      next[h.tail] = i + 1;
+      h.tail = i + 1;
     }
     h.count++;
-    h.flows.set(ob, (h.flows.get(ob) || 0) + 1);
   }
-
-  const sorted = Array.from(hostMap.entries()).sort((a, b) => b[1].count - a[1].count);
+  // Bucket by frequency: at most sqrt(2*N) distinct positive counts for N
+  // connections. Stable traversal also preserves ties in the Other flow list.
+  const buckets = new Map<number, Host[]>();
+  for (const h of hostMap.values()) {
+    const group = buckets.get(h.count);
+    if (group) group.push(h);
+    else buckets.set(h.count, [h]);
+  }
   const hosts: ConnectionAggHost[] = [];
-  if (sorted.length > topN) {
-    for (let i = 0; i < topN; i++) {
-      const [name, d] = sorted[i];
-      hosts.push({ name, count: d.count, flows: flowsToArr(d.flows) });
-    }
-    const othersFlows = new Map<string, number>();
-    let othersCount = 0;
-    for (let i = topN; i < sorted.length; i++) {
-      const d = sorted[i][1];
-      othersCount += d.count;
-      for (const [k, v] of d.flows) othersFlows.set(k, (othersFlows.get(k) || 0) + v);
-    }
-    hosts.push({ name: TOPOLOGY_OTHERS_KEY, count: othersCount, flows: flowsToArr(othersFlows) });
-  } else {
-    for (let i = 0; i < sorted.length; i++) {
-      const [name, d] = sorted[i];
-      hosts.push({ name, count: d.count, flows: flowsToArr(d.flows) });
+  const others = new Map<string, number>();
+  let remainder = 0;
+  for (const count of [...buckets.keys()].sort((a, b) => b - a)) {
+    for (const h of buckets.get(count)!) {
+      const flows = hosts.length < topN ? new Map<string, number>() : others;
+      for (let pos = h.head; pos; pos = next[pos]) {
+        const outbound = outboundOf(conns[pos - 1]);
+        flows.set(outbound, (flows.get(outbound) ?? 0) + 1);
+      }
+      if (flows === others) remainder += count;
+      else hosts.push({ name: h.name, count, flows: flowsToArr(flows) });
     }
   }
+  if (remainder)
+    hosts.push({ name: TOPOLOGY_OTHERS_KEY, count: remainder, flows: flowsToArr(others) });
 
   const outbounds = Array.from(outboundTotals.entries())
     .sort((a, b) => b[1] - a[1])

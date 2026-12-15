@@ -57,6 +57,9 @@ export interface SingBoxDnsServer {
 }
 
 export interface SingBoxDnsRule {
+  tag?: string;
+  match_response?: string;
+  response_rcode?: string;
   rule_set?: string;
   query_type?: string[];
   domain?: string[];

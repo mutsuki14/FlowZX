@@ -164,6 +164,7 @@ export function GeneralSettings() {
             checked={config.disableAutoRestartOnConfigChange === true}
           />
         </SettingsRow>
+        <RuntimePanel />
         <SettingsRow
           label={t('settings.general.autoLightweightMode')}
           description={t('settings.general.autoLightweightModeDesc')}
@@ -217,6 +218,83 @@ export function GeneralSettings() {
             <Toggle field="windowEffects" checked={config.windowEffects !== false} />
           </SettingsRow>
         </div>
+      )}
+    </div>
+  );
+}
+
+function RuntimePanel() {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof api.proxy.getStatus>>>();
+  const [busy, setBusy] = useState(false);
+  const servers = useAppStore((s) => s.config?.servers);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        if (!document.hidden) {
+          const next = await api.proxy.getStatus();
+          if (!disposed) setStatus(next);
+        }
+      } catch {
+        if (!disposed) setStatus(undefined);
+      } finally {
+        if (!disposed) timer = setTimeout(refresh, 3000);
+      }
+    };
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const result = await api.proxy.applyPendingChanges();
+      toast.info(
+        t(
+          result.status === 'skipped'
+            ? 'servers.pendingApplySkipped'
+            : 'servers.pendingApplyDeferred'
+        )
+      );
+    } catch {
+      toast.error(t('common.saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runtime = status?.runtime;
+  return (
+    <div className="py-2 text-sm">
+      {status?.pendingSettings && (
+        <div role="status" className="flex justify-between items-center">
+          {t('ops.pending')}
+          <button className="btn primary sm" disabled={busy} onClick={() => void apply()}>
+            {t('servers.pendingApplyNow')}
+          </button>
+        </div>
+      )}
+      {runtime && (
+        <details>
+          <summary className="cursor-pointer">
+            {t('ops.runtime')} · {t(`ops.${runtime.phase}`)}
+          </summary>
+          <div>
+            {t('ops.memory')}: {runtime.heapMB} MiB · {t('ops.active')}: {runtime.active}/16{' '}
+            {status.pid ? ` · PID ${status.pid}` : ''}
+          </div>
+          <div>{t('ops.history')}</div>
+          {runtime.history.map((item, i) => (
+            <div key={`${item.at}-${i}`}>
+              {new Date(item.at).toLocaleTimeString()} · {t(`ops.${item.result}`)}{' '}
+              {item.serverId && servers?.find((s) => s.id === item.serverId)?.name}{' '}
+              {item.latency != null && `${item.latency} ms`}
+            </div>
+          ))}
+        </details>
       )}
     </div>
   );

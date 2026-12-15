@@ -563,6 +563,22 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
   // 置 true → 热路径(switchMode no-op 分支)改走重启重落盘，防「写文件但无人消费」导致值陈旧。
   private customRuleFilesDegraded = false;
   private currentConfig: UserConfig | null = null;
+  runtimeSnapshot?: () => ProxyStatus['runtime'];
+  private pendingSettings = false;
+  trackDeferredSettings(config: UserConfig): void {
+    this.pendingSettings =
+      !!this.currentConfig &&
+      this.currentConfig !== config &&
+      (this.currentConfig.selectedServerId !== config.selectedServerId ||
+        this.configGenerationNorm(this.currentConfig) !== this.configGenerationNorm(config) ||
+        // Hot reloadable values and targets are intentionally absent from the
+        // restart key, but the manual policy defers those updates as well.
+        ((config.proxyMode || 'smart') === 'smart' &&
+          (this.stableStringify(this.currentConfig.customRules ?? []) !==
+            this.stableStringify(config.customRules ?? []) ||
+            this.stableStringify(this.currentConfig.appRules ?? []) !==
+              this.stableStringify(config.appRules ?? []))));
+  }
   // 待应用差集基准（§2 待应用差集模型）：运行核实际起于的 servers 指纹快照（id→fingerprint）。仅在 startInternal
   //   实际(重)启核时刷新——defer/no-op 分支的 currentConfig 赋值**不刷**（那不是运行核真值）。ConfigManager 最新
   //   servers 与它的差集 = 待应用变更（added/modified/removed）；modified 集 = dirty（防热切到旧参数节点）。null=核未起。
@@ -979,6 +995,7 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
     // §2 待应用差集基准：快照运行核实际起于的 servers 指纹。**仅此起核路径刷新**（switchMode 的 defer/no-op 分支不刷，
     //   见 :420 字段注释）→ 后续 config 编辑相对此快照算差集（added 待入池 / modified 待生效+dirty / removed 待移出）。
     this.runningServersFingerprint = this.computeServersFingerprint(config.servers);
+    this.pendingSettings = false;
 
     // Linux：解析现役核（helper 模式=root 受管核，setcap 兜底=userData 可写核）并维护 userData 兜底核。每次 start
     // 重解析（与 darwin/win 一致）：探测/校验/实跑对准同一核。ensureWritableCore 内按平台维护 + 返回现役核。
@@ -2580,6 +2597,10 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
       // §2 待应用差集：restartOnNodeChange 纯调度偏好（switchMode 用它决定节点变更 defer 还是即刻重启），不影响
       // sing-box 生成 → 排除出 norm，否则切此开关本身 norm 翻转 → 无谓重启断流（同 meshLoginFallbackDirect 处置）。
       restartOnNodeChange: null,
+      autoSwitchFallbackPool: null,
+      autoSwitchPoolPolicy: null,
+      autoSwitchNode: null,
+      disableAutoRestartOnConfigChange: null,
       // 界面语言纯 UI 偏好，不影响 sing-box 生成 → 运行中切语言（写 config.language 触发 CONFIG_CHANGED→switchMode）
       // 不应重启内核断流。不排除的话每次切语言都会 norm 翻转 → 去抖重启 sing-box（旧 APP_SET_LANGUAGE 路径不写 config、零断流）。
       language: null,
@@ -3221,6 +3242,7 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
     return {
       running: true,
       pid: activePid,
+      ...(this.pendingSettings ? { pendingSettings: true } : {}),
       startTime: this.startTime || undefined,
       uptime,
       currentServer: this.currentConfig?.servers.find(

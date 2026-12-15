@@ -195,3 +195,18 @@ describe('aggregateSignature', () => {
     expect(agg.outbounds).toEqual(outboundsSnapshot); // outbounds 顺序不变
   });
 });
+
+it('20k connections preserve stable Top-N, all flows and totals', () => {
+  const input = Array.from({ length: 20000 }, (_, i) =>
+    conn({ host: `host${i % 7500}`, chain: `out${i % 7}` })
+  );
+  const result = aggregateConnections(input, 1);
+  expect(result.hosts.slice(0, 15).map((h) => h.name)).toEqual(
+    Array.from({ length: 15 }, (_, i) => `host${i}`)
+  );
+  expect(result.hosts[15].count).toBe(20000 - 45);
+  for (const o of result.outbounds)
+    expect(
+      result.hosts.reduce((n, h) => n + (h.flows.find((f) => f.outbound === o.name)?.count ?? 0), 0)
+    ).toBe(o.count);
+});

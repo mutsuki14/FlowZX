@@ -1870,6 +1870,7 @@ if (gotTheLock) {
       )
       .catch(() => {});
 
+    proxyManager.runtimeSnapshot = () => autoSwitchService?.snapshot();
     autoSwitchService = new AutoSwitchService(
       configManager,
       proxyManager,
