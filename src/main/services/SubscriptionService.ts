@@ -302,64 +302,78 @@ export class SubscriptionService {
       }
       return countA === countB;
     };
-    const oldBuckets = new Map<string, ServerConfig[]>();
-    const collisions = new Map<string, ServerConfig[]>();
-    for (const s of oldServers) {
-      const key = SubscriptionService.serverFingerprint(s);
-      const bucket = oldBuckets.get(key);
-      if (bucket) {
-        if (bucket.length === 1) collisions.set(key, bucket);
-        bucket.push(s);
-      } else oldBuckets.set(key, [s]);
-    }
-
-    // 第一遍：按指纹配对，记「本批解析期 id → 落盘 id」（命中沿用旧 id）。
-    // 同指纹多候选（如多份 v2ray-json 配置共用完全相同的中转 outbound）：先配「同指纹且同名」，余者再按出现顺序——
-    // 否则订阅重排后同指纹节点按顺序互换 id，名字 / 链式前置（detour）随之互换，无实质变化也判「有变化」而重启。
-    // 只在同指纹候选间择优，指纹仍不含 name：改名照常命中（落到按序配对），指纹唯一时结果与纯按序完全相同。
-    const keys = fetchedServers.map((ns) => SubscriptionService.serverFingerprint(ns));
-    // Only build a second index for collisions. Reverse pushes allow FIFO
-    // matching with O(1) pops while reserving exact names before renames.
-    const names = new Map<string, Map<string, ServerConfig[]>>();
-    for (const [key, bucket] of collisions) {
-      const index = new Map<string, ServerConfig[]>();
-      for (let i = bucket.length - 1; i >= 0; i--) {
-        const old = bucket[i];
-        const queue = index.get(old.name);
-        if (queue) queue.push(old);
-        else index.set(old.name, [old]);
+    // Store a single position for the common case. Only collisions need
+    // name queues. Reserve all exact names before assigning unmatched renames.
+    type Bucket = { indices: number[]; names: Map<string, number[]> };
+    const byKey = new Map<string, number | Bucket>();
+    const indexName = (bucket: Bucket, i: number) => {
+      const name = oldServers[i].name;
+      const indices = bucket.names.get(name);
+      if (indices) indices.push(i);
+      else bucket.names.set(name, [i]);
+    };
+    for (let i = oldServers.length - 1; i >= 0; i--) {
+      const key = SubscriptionService.serverFingerprint(oldServers[i]);
+      const existing = byKey.get(key);
+      if (existing === undefined) {
+        byKey.set(key, i);
+        continue;
       }
-      names.set(key, index);
+      const bucket: Bucket =
+        typeof existing === 'number' ? { indices: [existing], names: new Map() } : existing;
+      if (typeof existing === 'number') {
+        indexName(bucket, existing);
+        byKey.set(key, bucket);
+      }
+      bucket.indices.push(i);
+      indexName(bucket, i);
     }
-    const reserved = new Set<ServerConfig>();
-    const sameNameOld = fetchedServers.map((ns, i) => {
-      const bucket = oldBuckets.get(keys[i]);
-      if (!bucket?.length) return undefined;
-      if (bucket.length === 1) return bucket[0].name === ns.name ? bucket.pop() : undefined;
-      const old = names.get(keys[i])?.get(ns.name)?.pop();
-      if (old) reserved.add(old);
-      return old;
-    });
-    for (const bucket of collisions.values()) {
-      let write = 0;
-      for (const old of bucket) if (!reserved.has(old)) bucket[write++] = old;
-      bucket.length = write;
-      bucket.reverse();
+    const used = new Uint8Array(oldServers.length);
+    const matched = new Int32Array(fetchedServers.length).fill(-1);
+    const pending = new Map<number, number | Bucket>();
+    for (let i = 0; i < fetchedServers.length; i++) {
+      const ns = fetchedServers[i];
+      const bucket = byKey.get(SubscriptionService.serverFingerprint(ns));
+      if (bucket === undefined) continue;
+      const exact =
+        typeof bucket === 'number'
+          ? oldServers[bucket].name === ns.name
+            ? bucket
+            : undefined
+          : bucket.names.get(ns.name)?.pop();
+      if (exact === undefined) {
+        pending.set(i, bucket);
+        continue;
+      }
+      if (!used[exact]) {
+        matched[i] = exact;
+        used[exact] = 1;
+      }
     }
-    const pairs: { ns: ServerConfig; old?: ServerConfig }[] = [];
+    for (const [i, bucket] of pending) {
+      let pos = typeof bucket === 'number' ? bucket : bucket.indices.pop();
+      while (pos !== undefined && used[pos] && typeof bucket !== 'number')
+        pos = bucket.indices.pop();
+      if (pos !== undefined && !used[pos]) {
+        matched[i] = pos;
+        used[pos] = 1;
+      }
+    }
     const finalId = new Map<string, string>();
-    fetchedServers.forEach((ns, i) => {
-      const bucket = oldBuckets.get(keys[i]);
-      const old = sameNameOld[i] ?? bucket?.pop();
-      pairs.push({ ns, old });
-      finalId.set(ns.id, old ? old.id : ns.id);
-    });
+    if (fetchedServers.some((s) => s.detour)) {
+      for (let i = 0; i < fetchedServers.length; i++) {
+        const id = fetchedServers[i].id;
+        finalId.set(id, matched[i] < 0 ? id : oldServers[matched[i]].id);
+      }
+    }
 
     const kept: ServerConfig[] = [];
     let added = 0;
     let updated = 0;
     let anyContentChanged = false;
-    for (const { ns, old } of pairs) {
+    for (let i = 0; i < fetchedServers.length; i++) {
+      const ns = fetchedServers[i];
+      const old = matched[i] < 0 ? undefined : oldServers[matched[i]];
       // 订阅内链式代理（Xray JSON 的 dialerProxy / proxySettings → detour）指向本批解析期的随机 id：前置命中旧节点时
       // 改指其旧 id——否则 detour 悬空（前置 id 已被换回旧 id），且 contentKey 每次都因随机 id 而变 → 恒判「有变化」，
       // 打断「订阅无变化不重启」。detour 不指向本批节点（其它格式无 detour）→ 原样。
@@ -382,12 +396,11 @@ export class SubscriptionService {
       }
     }
 
-    const leftover: ServerConfig[] = [];
-    for (const bucket of oldBuckets.values())
-      for (let i = bucket.length - 1; i >= 0; i--) leftover.push(bucket[i]);
-    const deletedIds = new Set(leftover.map((s) => s.id));
-    const contentChanged = added > 0 || leftover.length > 0 || anyContentChanged;
-    return { servers: kept, added, updated, deleted: leftover.length, deletedIds, contentChanged };
+    const deletedIds = new Set<string>();
+    for (let i = 0; i < oldServers.length; i++) if (!used[i]) deletedIds.add(oldServers[i].id);
+    const deleted = oldServers.length - updated;
+    const contentChanged = added > 0 || deleted > 0 || anyContentChanged;
+    return { servers: kept, added, updated, deleted, deletedIds, contentChanged };
   }
 
   /**

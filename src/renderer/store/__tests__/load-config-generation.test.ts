@@ -184,3 +184,14 @@ describe('applyConfigFromEvent（#325 replay 护栏）', () => {
     expect(mockRemoveCached).not.toHaveBeenCalled();
   });
 });
+
+it('ignores duplicate or delayed setting deltas and retains node references', () => {
+  const base = makeConfig(['1']);
+  useAppStore.getState().applyConfigFromEvent(base as never);
+  const apply = useAppStore.getState().applySettingsDelta;
+  apply({ revision: 1, patch: { enableIPv6: false } });
+  apply({ revision: 2, patch: { enableIPv6: true } });
+  apply({ revision: 1, patch: { enableIPv6: false } });
+  expect(useAppStore.getState().config?.enableIPv6).toBe(true);
+  expect(useAppStore.getState().config?.servers).toBe(base.servers);
+});

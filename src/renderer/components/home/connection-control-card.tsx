@@ -133,7 +133,7 @@ export function ConnectionControlCard() {
   const proxyError = useAppStore((s) => s.proxyError);
   const proxyBusy = useAppStore((s) => s.proxyBusy);
   const proxyPhase = useAppStore((s) => s.proxyPhase);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const startProxy = useAppStore((s) => s.startProxy);
   const stopProxy = useAppStore((s) => s.stopProxy);
   const updateProxyMode = useAppStore((s) => s.updateProxyMode);
@@ -200,7 +200,7 @@ export function ConnectionControlCard() {
     isServerConfigured,
   });
 
-  // ── 选节点（走既有 saveConfig：selectedServerId 写入配置，非新增 store action）──────────────────
+  // ── 选节点（走既有 editSettings：selectedServerId 写入配置，非新增 store action）──────────────────
   const handleServerChange = async (serverId: string) => {
     if (!config) return;
     // issue 3：选中「待入池/待生效」节点将使其变被引用 → 触发自动整核重启、待应用动作条随即消失。
@@ -208,7 +208,7 @@ export function ConnectionControlCard() {
     // pendingChanges 在 handler 内即时读取（getState），不订阅——否则每次 configChanged 广播都重渲整卡。
     const willRestart = willRestartOnSelect(useAppStore.getState().pendingChanges, serverId);
     try {
-      await saveConfig({ ...config, selectedServerId: serverId });
+      await editSettings(config, { selectedServerId: serverId });
       // 选节点不弹「已切换」成功 toast（用户反馈：picker 即时反映选择即为反馈、无需提醒；同接管方式 toast 移除理由）。
       if (willRestart) toast.info(t('home.selectPendingNodeRestartHint'));
     } catch (error) {
@@ -235,7 +235,14 @@ export function ConnectionControlCard() {
         ...config,
         proxyModeType: modeType,
       });
-      await saveConfig(next);
+      await editSettings(config, {
+        proxyModeType: next.proxyModeType,
+        ...(next.dnsConfig !== config.dnsConfig
+          ? {
+              dnsConfig: { enableFakeIp: next.dnsConfig?.enableFakeIp, fakeIpTunAutoEnable: false },
+            }
+          : {}),
+      });
       // 接管方式变更不弹「代理模式已更新」成功 toast（用户反馈：无需提醒、避免叠加）；分段控件即时反映即为反馈。
       // 仅保留 FakeIP 自动纠正的一次性提示（罕见、有实际副作用需告知）。
       if (corrected) toast.info(t('settings.proxyMode.fakeIpAutoEnabled'));

@@ -37,7 +37,7 @@ const _failedIconsCache = new Set<string>();
 export function AppRulesCard() {
   const { t } = useTranslation();
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((state) => state.editSettings);
   const setCurrentView = useAppStore((state) => state.setCurrentView);
   const subscriptions = useAppStore((state) => state.config?.subscriptions || []);
   const latencyMap = useAppStore((state) => state.latencyMap);
@@ -160,8 +160,7 @@ export function AppRulesCard() {
     if (value === 'proxy-default') {
       if (!existing) return;
       try {
-        await saveConfig({
-          ...config,
+        await editSettings(config, {
           appRules: appRules.map((r) =>
             r.appId === presetId
               ? { ...r, action: 'proxy', targetServerId: undefined, enabled: true }
@@ -187,7 +186,7 @@ export function AppRulesCard() {
       : [...appRules, { appId: presetId, action, targetServerId, enabled: true }];
 
     try {
-      await saveConfig({ ...config, appRules: newRules });
+      await editSettings(config, { appRules: newRules });
     } catch {
       toast.error(t('common.saveFailed'));
     }
@@ -195,8 +194,7 @@ export function AppRulesCard() {
 
   const handleDeleteCustomApp = async (appId: string) => {
     try {
-      await saveConfig({
-        ...config,
+      await editSettings(config, {
         customAppPresets: customPresets.filter((p) => p.id !== appId),
         appRules: appRules.filter((r) => r.appId !== appId),
       });
@@ -368,7 +366,7 @@ export function AppRulesCard() {
         open={isAddDialogOpen}
         onOpenChange={setIsAddDialogOpen}
         config={config}
-        saveConfig={saveConfig}
+        editSettings={editSettings}
         geoLocalList={geoLocalList}
         onGoToResources={goToResources}
       />

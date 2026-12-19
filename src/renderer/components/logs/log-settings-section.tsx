@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
  */
 export function LogSettingsSection() {
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const { t } = useTranslation();
   if (!config) return null;
 
@@ -32,8 +32,7 @@ export function LogSettingsSection() {
             value={level}
             disabled={captureLocked}
             onChange={(e) =>
-              saveConfig({
-                ...config,
+              editSettings(config, {
                 logLevel: e.target.value as typeof config.logLevel,
               }).catch(() => toast.error(t('common.saveFailed')))
             }
@@ -70,7 +69,7 @@ export function LogSettingsSection() {
             aria-label={t('settings.advanced.disableLogFile') as string}
             className={cn('swt', disableLogFile && 'on')}
             onClick={() =>
-              saveConfig({ ...config, disableLogFile: !disableLogFile }).catch(() =>
+              editSettings(config, { disableLogFile: !disableLogFile }).catch(() =>
                 toast.error(t('common.saveFailed'))
               )
             }

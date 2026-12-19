@@ -163,8 +163,21 @@ jobs:
             dist-package/*.deb
           retention-days: 5
 
+  android:
+    needs: meta
+    if: vars.ANDROID_RELEASE_ENABLED == 'true'
+    uses: ./.github/workflows/android-release.yml
+    with:
+      publish: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
   create-release:
-    needs: [meta, release]
+    needs: [meta, release, android]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.release.result == 'success' && (needs.android.result == 'success' || (vars.ANDROID_RELEASE_ENABLED != 'true' && needs.android.result == 'skipped')) }}
     runs-on: ubuntu-latest
 
     steps:
@@ -176,8 +189,22 @@ jobs:
         with:
           path: artifacts
 
-      - name: Display structure of downloaded files
-        run: ls -R artifacts
+      - name: Require expected packages and generate checksums
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          files=(FlowZ-"$VERSION"-{win-x64-setup.exe,win-x64-portable.exe,mac-arm64.dmg,mac-x64.dmg,linux-amd64.deb,linux-x86_64.AppImage})
+          if [[ $ANDROID == success ]]; then
+            files+=(FlowZX-Android{,-arm64-v8a,-armeabi-v7a}-v"$VERSION".apk)
+          fi
+          for file in "${files[@]}"; do
+            matches=(*/"$file")
+            [[ ${#matches[@]} -eq 1 && -s ${matches[0]} ]] || { echo "::error::Missing or duplicate $file"; exit 1; }
+            (cd "${matches[0]%/*}" && sha256sum "$file") >> SHA256SUMS.txt
+          done
 
       # FlowZX fork 的提交多为直推 main、无 PR，generate_release_notes 只剩一行 Full Changelog。
       # 有 docs/releases/v<版本>.md 时以其为正文（generate_release_notes 的自动部分接在其后）；没有则空正文。
@@ -204,5 +231,7 @@ jobs:
             artifacts/**/*.dmg
             artifacts/**/*.AppImage
             artifacts/**/*.deb
+            artifacts/**/*.apk
+            artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

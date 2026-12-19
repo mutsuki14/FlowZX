@@ -11,11 +11,15 @@ export interface ProxyStatus {
   pendingSettings?: boolean;
   runtime?: {
     heapMB: number;
+    coverage: { completed: number; total: number };
+    startup?: { ready?: number; window?: number; mount?: number };
+    rssMB?: number;
+    cpu?: number;
     active: number;
     phase: 'off' | 'ready' | 'testing' | 'cooldown';
     history: {
       at: number;
-      result: 'switched' | 'unavailable' | 'cancelled' | 'failed' | 'empty';
+      result: 'switched' | 'unavailable' | 'cancelled' | 'failed' | 'empty' | 'partial';
       serverId?: string;
       latency?: number;
     }[];

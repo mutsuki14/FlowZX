@@ -38,7 +38,7 @@ export function AppearanceSettings() {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   // 语言「选择」（auto 或具体码），驱动下拉显示；真值源 = config.language。本地 state 作乐观回显（saveConfig
   // 非乐观、落盘后才回写 store，无本地 state 会出现下拉短暂停在旧值）。初值取注入/迁移得到的 initialLanguageChoice，
   // config 加载/外部变更后由下方 effect 同步。
@@ -60,7 +60,7 @@ export function AppearanceSettings() {
     const effective = resolveEffectiveLanguage(choice, getSystemLanguages());
     setLangChoice(choice); // 乐观回显
     i18n.changeLanguage(effective);
-    saveConfig({ ...config, language: choice }).catch(console.error);
+    editSettings(config, { language: choice }).catch(console.error);
     // 用切换后的【实际语言码】强制解析提示文案（lng 是 i18next 保留选项=强制解析语言，必须是语言码而非显示名；
     // languageUpdated 各 locale 是自描述的「已切换为X」，故提示恒以目标语言显示）。
     toast.success(t('settings.appearance.languageUpdated', { lng: effective }));

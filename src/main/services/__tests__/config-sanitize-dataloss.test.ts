@@ -211,3 +211,12 @@ it('serializes concurrent updates and recovers after a rejected transaction', as
     disableAutoRestartOnConfigChange: true,
   });
 });
+
+it('prevents an older load-mutate-save snapshot from undoing a committed edit', async () => {
+  const cm = new ConfigManager(path.join(TMP, 'stale.json'));
+  const older = await cm.loadConfig();
+  await cm.set('logLevel', 'debug');
+  older.enableIPv6 = true;
+  await expect(cm.saveConfig(older)).rejects.toThrow('Stale configuration');
+  expect((await cm.loadConfig()).logLevel).toBe('debug');
+});

@@ -101,7 +101,7 @@ interface FailureLike {
 export function CoreManagementCard() {
   const { t, i18n } = useTranslation();
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   // 常驻内核更新入口数据源（放 store：本卡随设置子节切换会卸载，本地 state 承载不了「toast 消失后入口仍在」）
   const availableCoreUpdate = useAppStore((s) => s.availableCoreUpdate);
   const setAvailableCoreUpdate = useAppStore((s) => s.setAvailableCoreUpdate);
@@ -573,21 +573,21 @@ export function CoreManagementCard() {
 
   const handleToggleAutoUpdate = (checked: boolean) => {
     if (!config) return;
-    saveConfig({ ...config, autoUpdateCore: checked }).catch(() =>
+    editSettings(config, { autoUpdateCore: checked }).catch(() =>
       toast.error(t('common.saveFailed'))
     );
   };
 
   const handleToggleRestrictCoreUpdate = (checked: boolean) => {
     if (!config) return;
-    saveConfig({ ...config, restrictCoreUpdateToCompatibleMinor: checked }).catch(() =>
+    editSettings(config, { restrictCoreUpdateToCompatibleMinor: checked }).catch(() =>
       toast.error(t('common.saveFailed'))
     );
   };
 
   const handleTogglePrerelease = (checked: boolean) => {
     if (!config) return;
-    saveConfig({ ...config, coreIncludePrerelease: checked }).catch(() =>
+    editSettings(config, { coreIncludePrerelease: checked }).catch(() =>
       toast.error(t('common.saveFailed'))
     );
   };

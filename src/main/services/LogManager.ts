@@ -17,6 +17,7 @@ export interface ILogManager {
 export class LogManager extends EventEmitter implements ILogManager {
   private logs: LogEntry[] = [];
   private maxLogs = 1000;
+  private oldest = 0;
   private logFilePath: string;
   private currentLogLevel: LogLevel = 'info';
   private logLevelPriority: Record<LogLevel, number> = {
@@ -121,9 +122,10 @@ export class LogManager extends EventEmitter implements ILogManager {
     }
 
     // 内存缓冲 + UI 事件
-    this.logs.push(entry);
-    if (this.logs.length > this.maxLogs) {
-      this.logs.shift();
+    if (this.logs.length < this.maxLogs) this.logs.push(entry);
+    else {
+      this.logs[this.oldest] = entry;
+      this.oldest = (this.oldest + 1) % this.maxLogs;
     }
     this.emit('log', entry);
   }
@@ -142,13 +144,16 @@ export class LogManager extends EventEmitter implements ILogManager {
   }
 
   getLogs(limit?: number): LogEntry[] {
-    if (limit === undefined || limit <= 0) {
-      return [...this.logs];
-    }
-    return this.logs.slice(-limit);
+    const size = this.logs.length;
+    const count = limit && limit > 0 ? Math.min(size, Math.floor(limit)) : size;
+    if (!count) return [];
+    const start = (this.oldest + size - count) % size;
+    if (start + count <= size) return this.logs.slice(start, start + count);
+    return this.logs.slice(start).concat(this.logs.slice(0, start + count - size));
   }
 
   clearLogs(): void {
+    this.oldest = 0;
     this.logs = [];
     // 异步清空日志文件
     this.clearLogFiles().catch((error) => {

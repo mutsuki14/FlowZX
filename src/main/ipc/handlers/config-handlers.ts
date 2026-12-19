@@ -1,3 +1,8 @@
+import {
+  applySettingsEdit,
+  type SettingsEdit,
+  type SettingsDelta,
+} from '../../../shared/settings-patch';
 import { IpcMainInvokeEvent } from 'electron';
 import { IPC_CHANNELS } from '../../../shared/ipc-channels';
 import type { UserConfig, ProxyMode } from '../../../shared/types';
@@ -14,6 +19,24 @@ export function registerConfigHandlers(configManager: ConfigManager): void {
       const cfg = await configManager.loadConfig();
       // F29：绝不向渲染端下发隐私密码（迁移前的残留明文也一并剥除；哈希本就不在 config 内）
       return { ...cfg, privacyPassword: undefined };
+    }
+  );
+
+  let settingsRevision = 0;
+  registerIpcHandler<SettingsEdit, SettingsDelta | null>(
+    IPC_CHANNELS.CONFIG_EDIT_SETTINGS,
+    async (_event, edit) => {
+      const config = await configManager.updateConfig((current) =>
+        applySettingsEdit(current, edit)
+      );
+      if (!config) return null;
+      const keys = Object.keys(edit.changes);
+      if (edit.changes.servers) keys.push('autoSwitchFallbackPool', 'selectedServerId');
+      const patch = Object.fromEntries(keys.map((k) => [k, config[k as keyof UserConfig]]));
+      const delta = { patch, revision: ++settingsRevision };
+      ipcEventEmitter.sendToAll(IPC_CHANNELS.EVENT_CONFIG_CHANGED, { delta });
+      mainEventEmitter.emit(MAIN_EVENTS.CONFIG_CHANGED, config);
+      return delta;
     }
   );
 

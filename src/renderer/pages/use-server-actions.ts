@@ -1,6 +1,6 @@
 /**
  * server-page 的服务器/订阅 CRUD 编排 hook —— 从页面内联 handler 下沉（审计 §1/§6 Tier-2）。
- * 收口 store(saveConfig/deleteServer/loadConfig) + 订阅 IPC + toast + 纯变更逻辑(server-mutations)；
+ * 收口 store(editSettings/deleteServer/loadConfig) + 订阅 IPC + toast + 纯变更逻辑(server-mutations)；
  * 页面只保留对话框/Tab 等本地 UI 态。saveServer/saveSubscription 需对话框的 editing 目标，故由调用方传入。
  */
 import { useState } from 'react';
@@ -33,7 +33,7 @@ export interface SaveSubscriptionResult {
 export function useServerActions() {
   const { t } = useTranslation();
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const deleteServerStore = useAppStore((s) => s.deleteServer);
   const deleteServersStore = useAppStore((s) => s.deleteServers);
   const loadConfig = useAppStore((s) => s.loadConfig);
@@ -101,7 +101,7 @@ export function useServerActions() {
   const selectServer = async (serverId: string) => {
     if (!config) return;
     try {
-      await saveConfig({ ...config, selectedServerId: serverId });
+      await editSettings(config, { selectedServerId: serverId });
       // 选节点不弹「已选择」成功 toast（用户反馈：卡片即时高亮「当前」ring 即为反馈、无需提醒；同首页选节点/接管方式 toast 移除理由）。
     } catch (error) {
       toast.error(t('servers.selectFail'), {
@@ -135,7 +135,7 @@ export function useServerActions() {
       const now = new Date().toISOString();
       const newId = crypto.randomUUID();
       const updatedServers = buildSavedServers(servers, serverData, editingServer, newId, now);
-      await saveConfig({ ...config, servers: updatedServers });
+      await editSettings(config, { servers: updatedServers });
 
       const action = editingServer ? t('servers.actionUpdate') : t('servers.actionAdd');
       toast.success(t('servers.saveSuccess', { action }), {
@@ -173,7 +173,7 @@ export function useServerActions() {
         crypto.randomUUID(),
         now
       );
-      await saveConfig({ ...config, servers: [...servers, cloned] });
+      await editSettings(config, { servers: [...servers, cloned] });
       toast.success(t('servers.cloneSuccess'), { description: cloned.name });
     } catch (error) {
       toast.error(t('servers.cloneFail'), {

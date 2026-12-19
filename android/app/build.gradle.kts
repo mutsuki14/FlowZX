@@ -29,7 +29,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            // CI signs verified unsigned outputs separately. Never fall back to a debug key.
         }
         debug {
             applicationIdSuffix = ".debug"

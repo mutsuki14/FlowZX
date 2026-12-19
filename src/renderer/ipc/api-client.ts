@@ -1,3 +1,4 @@
+import type { SettingsEdit, SettingsDelta } from '../../shared/settings-patch';
 import { ipcClient } from './ipc-client';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
 import type { CoreBuildKind } from '../../shared/core-build';
@@ -62,6 +63,9 @@ export const proxyApi = {
     return ipcClient.invoke(IPC_CHANNELS.PROXY_RESTART);
   },
 
+  async diagnostics(): Promise<ProxyStatus> {
+    return ipcClient.invoke(IPC_CHANNELS.PROXY_GET_STATUS, { diagnostics: true });
+  },
   async getStatus(): Promise<ProxyStatus> {
     return ipcClient.invoke(IPC_CHANNELS.PROXY_GET_STATUS);
   },
@@ -226,6 +230,9 @@ export const proxyApi = {
 };
 
 export const configApi = {
+  editSettings(edit: SettingsEdit): Promise<SettingsDelta | null> {
+    return ipcClient.invoke(IPC_CHANNELS.CONFIG_EDIT_SETTINGS, edit);
+  },
   async get(): Promise<UserConfig> {
     return ipcClient.invoke(IPC_CHANNELS.CONFIG_GET);
   },

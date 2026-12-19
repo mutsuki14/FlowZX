@@ -57,7 +57,7 @@ export function ConnectionTopology() {
   const [pickDomain, setPickDomain] = useState<string | null>(null);
   const { t } = useTranslation();
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((state) => state.editSettings);
   // F17：仅订阅 running 布尔（primitive），避免每 2s 轮询整体替换 connectionStatus 触发本组件空转重渲染
   const proxyRunning = useAppStore((s) => s.connectionStatus?.proxyCore?.running ?? false);
 
@@ -324,8 +324,7 @@ export function ConnectionTopology() {
     };
 
     try {
-      await saveConfig({
-        ...config,
+      await editSettings(config, {
         customRules: [...customRules, newRule],
       });
       const actionLabel =
@@ -355,8 +354,7 @@ export function ConnectionTopology() {
     const label =
       next.remarks?.trim() || t(`rules.types.${next.type}.name`, RULE_TYPE_NAME[next.type]);
     try {
-      await saveConfig({
-        ...config,
+      await editSettings(config, {
         customRules: customRules.map((r) => (r.id === next.id ? next : r)),
       });
       toast.success(t('rules.appendDone', { domain, rule: label }));

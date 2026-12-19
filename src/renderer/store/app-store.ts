@@ -1,3 +1,4 @@
+import { settingsEdit, type SettingsDelta, type SettingsPatch } from '../../shared/settings-patch';
 /**
  * Zustand store for application state management
  */
@@ -73,6 +74,7 @@ let loadConfigInflight: Promise<void> | null = null;
 // 在飞 promise，其 api.config.get() 拿的是 mutation 前旧快照，回填会用旧配置覆盖 store
 // （典型症状：删节点后 UI 复活已删节点）。故在飞 load 回填前用代际比对丢弃陈旧快照。
 let loadConfigGeneration = 0;
+let settingsRevision = 0;
 // mutation 落库/乐观 set 后调用：自增代际使在飞的旧 load 回填被丢弃，并置空单飞句柄，
 // 令后续 loadConfig 重新拉取删/存后的最新配置，而非复用陈旧的在飞 promise。
 function invalidateLoadConfig(): void {
@@ -121,6 +123,7 @@ function fallbackExitCandidateIds(
 interface ConnectionStatus {
   proxyCore: {
     running: boolean;
+    pendingSettings?: boolean;
     pid?: number;
     uptime?: number;
     error?: string;
@@ -250,6 +253,8 @@ interface AppState {
 
   // Configuration Actions
   loadConfig: () => Promise<void>;
+  editSettings: (base: UserConfig, changes: SettingsPatch) => Promise<void>;
+  applySettingsDelta: (delta: SettingsDelta) => void;
   saveConfig: (config: UserConfig) => Promise<void>;
   // 从 main 推送的 config 事件（handleConfigChanged newValue 路径）落地：写 config + 作废在飞旧 pull，
   // 防「push 与 mount pull 并发」时旧 pull 迟到回填覆盖新 push（#325 A2 护栏）。
@@ -538,6 +543,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     invalidateLoadConfig();
   },
 
+  applySettingsDelta: ({ patch, revision }) => {
+    if (revision <= settingsRevision) return;
+    const gap = revision !== settingsRevision + 1 || loadConfigInflight !== null;
+    settingsRevision = revision;
+    const base = get().config;
+    invalidateLoadConfig();
+    if (!base || gap) {
+      void get().loadConfig();
+      return;
+    }
+    set({ config: { ...base, ...patch } });
+    if (patch.servers) gcOrphanTailscaleLoginCache(patch.servers);
+    if (patch.servers || patch.customRules || patch.appRules || 'selectedServerId' in patch)
+      void get().refreshPendingChanges();
+  },
+  editSettings: async (base, changes) => {
+    try {
+      const delta = await api.config.editSettings(settingsEdit(base, changes));
+      if (delta) get().applySettingsDelta(delta);
+    } catch (error) {
+      invalidateLoadConfig();
+      await get().loadConfig();
+      throw error;
+    }
+  },
   saveConfig: async (config) => {
     try {
       await api.config.save(config);
@@ -647,6 +677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const connectionStatus: ConnectionStatus = {
         proxyCore: {
           running: proxyStatus.running,
+          pendingSettings: proxyStatus.pendingSettings,
           pid: proxyStatus.pid,
           uptime: proxyStatus.uptime,
           error: proxyStatus.error,

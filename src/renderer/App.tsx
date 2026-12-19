@@ -33,7 +33,7 @@ function App() {
   const setSettingsSection = useAppStore((state) => state.setSettingsSection);
   const loadConfig = useAppStore((state) => state.loadConfig);
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((state) => state.editSettings);
   const refreshConnectionStatus = useAppStore((state) => state.refreshConnectionStatus);
   const setPrivacyMode = useAppStore((state) => state.setPrivacyMode);
   const nodeSortByLatency = useNodeSortStore((state) => state.sortByLatency);
@@ -52,9 +52,9 @@ function App() {
   // 幂等：config.language 有值即 no-op；回填后 config 更新、守卫即止。新装 config.language 默认 'auto'，天然跳过。
   useEffect(() => {
     if (config && !config.language) {
-      saveConfig({ ...config, language: initialLanguageChoice }).catch(console.error);
+      editSettings(config, { language: initialLanguageChoice }).catch(console.error);
     }
-  }, [config, saveConfig]);
+  }, [config, editSettings]);
 
   // 离开设置页重置子节的逻辑已下沉到 store.setCurrentView，此处直接用 setCurrentView
 
@@ -68,16 +68,32 @@ function App() {
 
   useEffect(() => {
     loadConfig();
-    refreshConnectionStatus();
     // Tailscale 真实登录态由 sing-box 1.14 api STATUS 流（EVENT_TAILSCALE_STATUS，随主核起停推送）驱动，
     // 此处无需主动拉取。
     // 语言不再在此推送给主进程：主进程直接读 config.language 单一真值源（见上方迁移 effect + config-change 热同步）。
 
-    const statusInterval = setInterval(() => {
-      refreshConnectionStatus();
-    }, 2000);
-
-    return () => clearInterval(statusInterval);
+    // Poll only while visible. Never queue another status request behind a slow one.
+    let disposed = false;
+    let busy = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      clearTimeout(timer);
+      if (disposed || document.hidden || busy) return;
+      busy = true;
+      try {
+        await refreshConnectionStatus();
+      } finally {
+        busy = false;
+        if (!disposed && !document.hidden) timer = setTimeout(refresh, 2000);
+      }
+    };
+    document.addEventListener('visibilitychange', refresh);
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [loadConfig, refreshConnectionStatus]);
 
   useEffect(() => {

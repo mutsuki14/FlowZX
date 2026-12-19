@@ -18,6 +18,14 @@ function measure(key, fn) {
   if (baseline) {
     const prior = baseline.medianMs[key];
     assert(Number.isFinite(prior), `Missing baseline for ${key}`);
+    const change = 100 * (median / prior - 1);
+    if (change > 10) {
+      const level = change > 20 ? 'warning' : 'notice';
+      const prefix = process.env.GITHUB_ACTIONS ? `::${level}::` : '';
+      console.error(
+        `${prefix}${key}: +${change.toFixed(1)}% (${prior} to ${median.toFixed(3)} ms)`
+      );
+    }
     if (median > Math.max(1.35 * prior, prior + 1)) {
       console.error(`${key}: ${prior} -> ${median.toFixed(3)} ms`);
       process.exitCode = 1;

@@ -131,6 +131,10 @@ export class ConfigManager implements IConfigManager {
   /** 如果文件不存在或损坏，返回默认配置。 */
   // Serialize disk reads, migrations and writes. Internal migration saves must
   // use writeConfig directly: the current read already owns the queue.
+  // Legacy load/mutate/save callers use the object identity as a revision
+  // token. A later transaction must not be overwritten by an old snapshot.
+  private revision = 0;
+  private readonly snapshots = new WeakMap<UserConfig, number>();
   private tail: Promise<void> = Promise.resolve();
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = this.tail.then(work);
@@ -141,7 +145,11 @@ export class ConfigManager implements IConfigManager {
     return result;
   }
   loadConfig(): Promise<UserConfig> {
-    return this.enqueue(() => this.readConfig());
+    return this.enqueue(async () => {
+      const value = await this.readConfig();
+      this.snapshots.set(value, this.revision);
+      return value;
+    });
   }
   private async readConfig(strict = false): Promise<UserConfig> {
     void this.sweepStaleTmpFiles(); // 首次加载清扫原子写孤儿 tmp（fire-and-forget，不阻塞）
@@ -300,7 +308,12 @@ export class ConfigManager implements IConfigManager {
   }
 
   saveConfig(config: UserConfig): Promise<void> {
-    return this.enqueue(() => this.writeConfig(config));
+    return this.enqueue(async () => {
+      const expected = this.snapshots.get(config);
+      if (expected !== undefined && expected !== this.revision)
+        throw new Error('Stale configuration snapshot; reload and retry');
+      await this.writeConfig(config);
+    });
   }
 
   /** Return null to cancel an obsolete update without writing anything. */
@@ -332,6 +345,7 @@ export class ConfigManager implements IConfigManager {
       makeTmpSuffix: () => randomBytes(6).toString('hex'),
     });
 
+    this.snapshots.set(config, ++this.revision);
     // 更新缓存
     this.currentConfig = config;
   }

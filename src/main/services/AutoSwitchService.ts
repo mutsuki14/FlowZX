@@ -48,6 +48,8 @@ export class AutoSwitchService extends EventEmitter {
   private enabled = false;
   private generation = 0;
   private checking = false;
+  private readonly cursors = { preferred: 0, remaining: 0 };
+  private coverage = { completed: 0, total: 0 };
   private readonly probes = new Set<() => void>();
   private readonly history: NonNullable<ProxyStatus['runtime']>['history'] = [];
 
@@ -58,6 +60,7 @@ export class AutoSwitchService extends EventEmitter {
     return {
       heapMB: Math.round(process.memoryUsage().heapUsed / 1048576),
       active: this.probes.size,
+      coverage: { ...this.coverage },
       phase: !this.enabled ? 'off' : this.isSwitching ? 'testing' : cooling ? 'cooldown' : 'ready',
       history: this.history.slice(),
     };
@@ -235,10 +238,15 @@ export class AutoSwitchService extends EventEmitter {
       const allowOthers =
         !strict && (!preferred.length || config.autoSwitchPoolPolicy === 'preferred');
       if (!preferred.length && (!allowOthers || !remaining.length)) return this.record('empty');
-      let best = await this.rank(preferred, cancelled);
-      if (!best && allowOthers && !cancelled()) best = await this.rank(remaining, cancelled);
+      this.coverage = { completed: 0, total: 0 };
+      let best = await this.rank(preferred, cancelled, 'preferred');
+      if (!best && allowOthers && !cancelled())
+        best = await this.rank(remaining, cancelled, 'remaining');
       if (cancelled()) return this.record('cancelled');
-      if (!best) return this.record('unavailable');
+      if (!best)
+        return this.record(
+          this.coverage.completed < this.coverage.total ? 'partial' : 'unavailable'
+        );
       const winner = best.server;
       const newConfig = await this.configManager.updateConfig((latest) => {
         const status = this.proxyManager.getStatus();
@@ -353,7 +361,14 @@ export class AutoSwitchService extends EventEmitter {
   /**
    * 测量延迟（毫秒）
    */
-  private async rank(servers: ServerConfig[], cancelled: () => boolean) {
+  private async rank(
+    servers: ServerConfig[],
+    cancelled: () => boolean,
+    group: keyof typeof this.cursors
+  ) {
+    if (!servers.length) return null;
+    this.coverage.total += servers.length;
+    const start = this.cursors[group] % servers.length;
     let next = 0;
     const deadline = Date.now() + 12000;
     type Result = { server: ServerConfig; latency: number; index: number };
@@ -364,18 +379,21 @@ export class AutoSwitchService extends EventEmitter {
     const worker = async () => {
       let best: Result | null = null;
       while (!cancelled() && next < servers.length && Date.now() < deadline) {
-        const index = next++;
+        const index = (start + next++) % servers.length;
         const server = servers[index];
         const latency = await this.measureLatency(
           server.address,
           server.port,
           Math.max(1, Math.min(PING_TIMEOUT_MS, deadline - Date.now()))
         );
+        if (!cancelled()) this.coverage.completed++;
         if (latency !== null) best = faster(best, { server, latency, index });
       }
       return best;
     };
     const results = await Promise.all(Array.from({ length: Math.min(16, servers.length) }, worker));
+    // Resume at the next unvisited entry after a partial pass, not index zero.
+    this.cursors[group] = (start + next) % servers.length;
     return results.reduce<Result | null>(faster, null);
   }
 

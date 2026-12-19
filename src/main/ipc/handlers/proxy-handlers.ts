@@ -101,10 +101,17 @@ export function registerProxyHandlers(
     }
   });
 
-  registerIpcHandler<void, ProxyStatus>(
+  registerIpcHandler<{ diagnostics?: boolean } | undefined, ProxyStatus>(
     IPC_CHANNELS.PROXY_GET_STATUS,
-    async (_event: IpcMainInvokeEvent) => {
-      return { ...proxyManager.getStatus(), runtime: proxyManager.runtimeSnapshot?.() };
+    async (_event: IpcMainInvokeEvent, options) => {
+      const status = proxyManager.getStatus();
+      if (!options?.diagnostics) return status;
+      return {
+        running: status.running,
+        pid: status.pid,
+        pendingSettings: status.pendingSettings,
+        runtime: proxyManager.runtimeSnapshot?.(),
+      };
     }
   );
 

@@ -1,5 +1,8 @@
 {
   "ops": {
+    "startup": "Startup: ready / window / mount",
+    "coverage": "Processed this round",
+    "partial": "Partially tested",
     "legacy": "Default: use others if the pool is empty",
     "strict": "Strict: pool only",
     "preferred": "Prefer pool, then try other nodes",

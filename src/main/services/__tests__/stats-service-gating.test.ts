@@ -79,12 +79,24 @@ const STATUS: SingBoxStatus = {
   connectionsOut: 2,
 };
 
+// Every start owns a resubscription interval, even with a mocked client.
+const instances = new Set<StatsService>();
+function testService(...args: ConstructorParameters<typeof StatsService>) {
+  const service = new StatsService(...args);
+  instances.add(service);
+  return service;
+}
+afterEach(() => {
+  for (const service of instances) service.stop();
+  instances.clear();
+});
+
 function setup(opts: { withVisible?: boolean; visible?: boolean } = {}) {
   const onUpdate = jest.fn<void, [TrafficStats]>();
   const onConnections = jest.fn<void, [ConnectionsSnapshot]>();
   const mock = makeMockClient();
   const isWindowVisible = opts.withVisible ? jest.fn(() => opts.visible ?? true) : undefined;
-  const service = new StatsService(onUpdate, () => mock.client, onConnections, isWindowVisible);
+  const service = testService(onUpdate, () => mock.client, onConnections, isWindowVisible);
   return { service, onUpdate, onConnections, mock, isWindowVisible };
 }
 
@@ -330,7 +342,7 @@ describe('StatsService 流式门控（gRPC streams）', () => {
       const onUpdate = jest.fn<void, [TrafficStats]>();
       const onConnections = jest.fn<void, [ConnectionsSnapshot]>();
       const mock = makeMockClient();
-      const service = new StatsService(onUpdate, () => mock.client, onConnections); // 无第 4 参
+      const service = testService(onUpdate, () => mock.client, onConnections); // 无第 4 参
       service.start();
       mock.pushStatus(STATUS);
       expect(onUpdate).toHaveBeenCalledTimes(1);
@@ -345,12 +357,7 @@ describe('StatsService 流式门控（gRPC streams）', () => {
       const onConnections = jest.fn<void, [ConnectionsSnapshot]>();
       const ref = { mock: makeMockClient() };
       const isWindowVisible = opts.withVisible ? jest.fn(() => opts.visible ?? true) : undefined;
-      const service = new StatsService(
-        onUpdate,
-        () => ref.mock.client,
-        onConnections,
-        isWindowVisible
-      );
+      const service = testService(onUpdate, () => ref.mock.client, onConnections, isWindowVisible);
       return { service, onUpdate, onConnections, ref, swap: () => (ref.mock = makeMockClient()) };
     }
 

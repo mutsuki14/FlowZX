@@ -34,7 +34,12 @@ interface NativeEventData {
     code?: number;
     signal?: string | null;
   };
-  configChanged: { key?: string; oldValue?: any; newValue?: any };
+  configChanged: {
+    delta?: import('../../shared/settings-patch').SettingsDelta;
+    key?: string;
+    oldValue?: any;
+    newValue?: any;
+  };
   ipInfoUpdated: IpInfoSnapshot;
   navigateToPage: string;
   proxyModeSwitched: { success: boolean; newMode: string };
@@ -195,6 +200,10 @@ function handleProcessError(data: NativeEventData['processError']) {
 }
 
 function handleConfigChanged(data: NativeEventData['configChanged']) {
+  if (data.delta) {
+    useAppStore.getState().applySettingsDelta(data.delta);
+    return;
+  }
   // 当收到配置变更事件时，直接使用事件中的新配置更新 store（即使外部并发改动也能即时同步）
   if (data.newValue) {
     // A2 护栏：不直接 setState，改走 applyConfigFromEvent（set config + invalidate 在飞 pull）——replay 使「push 与

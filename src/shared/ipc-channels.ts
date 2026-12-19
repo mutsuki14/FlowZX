@@ -14,6 +14,7 @@ export const IPC_CHANNELS = {
 
   // 配置管理
   CONFIG_GET: 'config:get',
+  CONFIG_EDIT_SETTINGS: 'config:editSettings',
   CONFIG_SAVE: 'config:save',
   CONFIG_UPDATE_MODE: 'config:updateMode',
   CONFIG_GET_VALUE: 'config:getValue',

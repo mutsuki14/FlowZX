@@ -1006,7 +1006,12 @@ async function createWindow(forceShow = false) {
           clearTimeout(mountTimer);
           mountTimer = null;
         }
-        logManager.addLog('info', 'Renderer mount ready (RENDERER_READY)', 'Main');
+        startupMarks.mount ??= Date.now() - STARTUP_T0;
+        logManager.addLog(
+          'info',
+          `Renderer mount ready (RENDERER_READY), startup=${JSON.stringify(startupMarks)}`,
+          'Main'
+        );
         break;
       case 'reload':
         if (mountTimer) {
@@ -1870,7 +1875,20 @@ if (gotTheLock) {
       )
       .catch(() => {});
 
-    proxyManager.runtimeSnapshot = () => autoSwitchService?.snapshot();
+    proxyManager.runtimeSnapshot = () => {
+      if (!autoSwitchService) return undefined;
+      const cpu = process.getCPUUsage();
+      return {
+        ...autoSwitchService.snapshot(),
+        startup: {
+          ready: startupMarks.whenReady,
+          window: startupMarks.windowCreated,
+          mount: startupMarks.mount,
+        },
+        rssMB: Math.round(process.memoryUsage.rss() / 1048576),
+        cpu: Math.round(cpu.percentCPUUsage * 10) / 10,
+      };
+    };
     autoSwitchService = new AutoSwitchService(
       configManager,
       proxyManager,

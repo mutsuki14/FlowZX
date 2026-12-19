@@ -83,3 +83,28 @@ it.each(['manual', 'removed', 'disabled', 'cancel'] as const)(
     expect(f.switchMode).not.toHaveBeenCalled();
   }
 );
+
+it('resumes a budget-limited pass instead of repeating the first nodes', async () => {
+  const f = fixture();
+  const seen: string[] = [];
+  const clock = jest.spyOn(Date, 'now');
+  let now = 1000000;
+  clock.mockImplementation(() => now);
+  f.patch({ autoSwitchFallbackPool: [] });
+  f.svc['measureLatency'] = async (host) => {
+    seen.push(host);
+    now += 12000;
+    return null;
+  };
+  try {
+    await f.svc['triggerSwitch']('test', '0');
+    expect(f.svc.snapshot().history[0].result).toBe('partial');
+    now += 61000;
+    await f.svc['triggerSwitch']('test', '0');
+    expect(seen).toEqual(['1', '2']);
+    expect(f.svc.snapshot().coverage).toEqual({ completed: 1, total: 100 });
+  } finally {
+    clock.mockRestore();
+    f.svc.destroy();
+  }
+});

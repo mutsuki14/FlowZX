@@ -1,4 +1,3 @@
-import { api } from '@/ipc';
 import type { UserConfig } from '@shared/types';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
@@ -74,7 +73,7 @@ const DNS_DEFAULTS = {
  */
 export function NetworkSettings() {
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const { t } = useTranslation();
 
   // mixed-only：单一本地端口（同口 HTTP+SOCKS）。绑 mixedPort（旧配置回退 httpPort，新装默认 7890）。
@@ -160,19 +159,19 @@ export function NetworkSettings() {
   const isTunMode = config.proxyModeType?.toLowerCase() === 'tun';
 
   const setBool = (key: keyof typeof config, value: boolean) =>
-    saveConfig({ ...config, [key]: value }).catch(() => toast.error(t('common.saveFailed')));
+    editSettings(config, { [key]: value }).catch(() => toast.error(t('common.saveFailed')));
 
   const updateDns = (patch: Partial<NonNullable<typeof config.dnsConfig>>) => {
-    const updated = { ...config };
-    if (!updated.dnsConfig) {
-      updated.dnsConfig = {
-        domesticDns: 'https://doh.pub/dns-query',
-        foreignDns: 'https://dns.google/dns-query',
-        enableFakeIp: true, // 与新装默认一致（usesFakeIp 已统一为纯看开关）
-      };
-    }
-    updated.dnsConfig = { ...updated.dnsConfig, ...patch };
-    saveConfig(updated).catch(() => toast.error(t('common.saveFailed')));
+    editSettings(config, {
+      dnsConfig: config.dnsConfig
+        ? patch
+        : {
+            domesticDns: DNS_DEFAULTS.domesticDns,
+            foreignDns: DNS_DEFAULTS.foreignDns,
+            enableFakeIp: true,
+            ...patch,
+          },
+    }).catch(() => toast.error(t('common.saveFailed')));
   };
 
   // 用户手动改 FakeIP 开关：同写 fakeIpTunAutoEnable:false 撤销「待纠正」快照——之后切模式绝不再自动改
@@ -183,9 +182,7 @@ export function NetworkSettings() {
 
   // P6 局域网网关：更新 tunConfig 子字段（MAC 过滤 / 邻居解析后缀），保留其余 TUN 设置。
   const updateTun = (patch: Partial<NonNullable<typeof config.tunConfig>>) =>
-    saveConfig({ ...config, tunConfig: { ...config.tunConfig, ...patch } }).catch(() =>
-      toast.error(t('common.saveFailed'))
-    );
+    editSettings(config, { tunConfig: patch }).catch(() => toast.error(t('common.saveFailed')));
 
   // FakeIP 开关切换：TUN 模式下 ON→OFF 先弹一次性风险确认（节点将收真实 IP，部分机场可能拒连，客户端无法缓解）；
   // 其它情况（开启、或非 TUN 关闭）直接落盘。
@@ -252,7 +249,7 @@ export function NetworkSettings() {
     setSpeedTestUrl(next);
     const stored = config.speedTestUrl || DEFAULT_SPEED_TEST_URL;
     if (next === stored) return; // 无变化不保存
-    saveConfig({ ...config, speedTestUrl: next }).catch(() => toast.error(t('common.saveFailed')));
+    editSettings(config, { speedTestUrl: next }).catch(() => toast.error(t('common.saveFailed')));
   };
 
   // P2c DNS 查询超时：onBlur 提交。空 = 清除（不下发，用核默认）；非空须在 shared/dns 的区间内，越界提示并回滚。
@@ -295,7 +292,7 @@ export function NetworkSettings() {
     }
     if (portNum === cur) return; // 无变化
     setLocalPort(portNum.toString());
-    saveConfig({ ...config, mixedPort: portNum }).catch(() => toast.error(t('common.saveFailed')));
+    editSettings(config, { mixedPort: portNum }).catch(() => toast.error(t('common.saveFailed')));
   };
 
   // TUN MTU：失焦即生效。清空 = 复位 Auto（写 'auto'，而非把当前平台值固化成数字——固化会让后续
@@ -566,7 +563,7 @@ export function NetworkSettings() {
               value={config.fakeIpFilterList}
               defaults={DEFAULT_FAKEIP_FILTER_DOMAINS}
               onChange={(v) =>
-                saveConfig({ ...config, fakeIpFilterList: v }).catch(() =>
+                editSettings(config, { fakeIpFilterList: v }).catch(() =>
                   toast.error(t('common.saveFailed'))
                 )
               }
@@ -728,7 +725,7 @@ export function NetworkSettings() {
             value={config.bypassLANList}
             defaults={DEFAULT_BYPASS_LAN}
             onChange={(v) =>
-              saveConfig({ ...config, bypassLANList: v }).catch(() =>
+              editSettings(config, { bypassLANList: v }).catch(() =>
                 toast.error(t('common.saveFailed'))
               )
             }
@@ -1073,7 +1070,7 @@ export function NetworkSettings() {
               value={config.browserDohList}
               defaults={DEFAULT_BROWSER_DOH_KEYWORDS}
               onChange={(v) =>
-                saveConfig({ ...config, browserDohList: v }).catch(() =>
+                editSettings(config, { browserDohList: v }).catch(() =>
                   toast.error(t('common.saveFailed'))
                 )
               }
@@ -1096,8 +1093,7 @@ export function NetworkSettings() {
                 value={config.webrtcLeakProtection ?? 'off'}
                 disabled={!isTunMode}
                 onChange={(e) =>
-                  saveConfig({
-                    ...config,
+                  editSettings(config, {
                     webrtcLeakProtection: e.target.value as 'off' | 'proxy' | 'block',
                   }).catch(() => toast.error(t('common.saveFailed')))
                 }
@@ -1185,7 +1181,7 @@ export function NetworkSettings() {
                 return;
               }
               if (n === config.subscriptionUpdateIntervalHours) return; // 无变化不保存
-              saveConfig({ ...config, subscriptionUpdateIntervalHours: n }).catch(() =>
+              editSettings(config, { subscriptionUpdateIntervalHours: n }).catch(() =>
                 toast.error(t('common.saveFailed'))
               );
             })}
@@ -1206,8 +1202,7 @@ export function NetworkSettings() {
               aria-label={t('settings.advanced.subUpdateViaProxy')}
               value={config.subscriptionProxyPolicy ?? 'follow'}
               onChange={(e) =>
-                saveConfig({
-                  ...config,
+                editSettings(config, {
                   subscriptionProxyPolicy: e.target.value as 'follow' | 'proxy' | 'direct',
                 }).catch(() => toast.error(t('common.saveFailed')))
               }
@@ -1236,7 +1231,7 @@ export function NetworkSettings() {
           <Swt
             checked={config.mainSessionViaProxy !== false}
             onChange={(checked) =>
-              saveConfig({ ...config, mainSessionViaProxy: checked }).catch(() =>
+              editSettings(config, { mainSessionViaProxy: checked }).catch(() =>
                 toast.error(t('common.saveFailed'))
               )
             }
@@ -1552,8 +1547,7 @@ function FallbackPool({ config }: { config: UserConfig }) {
   ) => {
     setBusy(true);
     try {
-      await api.config.setValue(key, value);
-      await useAppStore.getState().loadConfig();
+      await useAppStore.getState().editSettings(config, { [key]: value });
       if (key === 'autoSwitchFallbackPool') setDraft(null);
     } catch {
       toast.error(t('common.saveFailed'));

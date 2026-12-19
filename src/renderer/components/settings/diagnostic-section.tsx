@@ -15,7 +15,7 @@ import { api } from '@/ipc/api-client';
 export function DiagnosticSection() {
   const { t } = useTranslation();
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const [isExporting, setIsExporting] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
 
@@ -62,8 +62,7 @@ export function DiagnosticSection() {
     setIsToggling(true);
     try {
       // 仅落盘配置：主进程 CONFIG_CHANGED 监听自动应用 debug 级别（运行中则重启核心生效）。
-      await saveConfig({
-        ...config,
+      await editSettings(config, {
         logLevel: 'debug',
         diagnosticCapture: { prevLogLevel: config.logLevel },
       });
@@ -81,7 +80,7 @@ export function DiagnosticSection() {
     setIsToggling(true);
     try {
       const prev = config.diagnosticCapture?.prevLogLevel ?? 'info';
-      await saveConfig({ ...config, logLevel: prev, diagnosticCapture: undefined });
+      await editSettings(config, { logLevel: prev, diagnosticCapture: undefined });
       toast.success(t('settings.advanced.diagnostics.captureStopped', { level: prev }));
     } catch (err: any) {
       toast.error(t('common.saveFailed'), { description: err?.message });

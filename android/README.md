@@ -11,7 +11,9 @@ Native **Kotlin + Jetpack Compose** Android client following FlowZX's **Conduit*
 ## Build
 Open the `android/` directory in **Android Studio (Ladybug+)** with JDK 17, or run:
 ```bash
-cd android
-gradle assembleRelease
+bash android/ci/fetch-native.sh
+gradle -p android assembleRelease
 ```
-APKs are also built automatically by `.github/workflows/android-release.yml` on tag pushes or manual `workflow_dispatch`.
+Run from the repository root with Gradle 8.11.1 and SDK 35. Release builds are unsigned; `assembleDebug` creates a separate installable test app. Android verification checks the three unsigned APK variants on Android changes and manual runs.
+
+For automatic publication, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` as Actions secrets, then set the repository variable `ANDROID_RELEASE_ENABLED=true`. Only the Release workflow signs and publishes. Its verifier pins the v4.11.1 certificate for in-place upgrades. Do not generate a new key for this package: plan and test a supported signing lineage or a separate application ID before rotating. Without opt-in, desktop publishing is unchanged and Android remains a separate manual release step.

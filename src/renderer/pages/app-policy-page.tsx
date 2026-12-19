@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { AppRulesCard } from '@/components/rules/app-rules-card';
 import { useTranslation } from 'react-i18next';
 import { Info, AlertTriangle } from 'lucide-react';
@@ -15,7 +16,7 @@ import { useAppStore } from '@/store/app-store';
 export function AppPolicyPage() {
   const { t } = useTranslation();
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   // 默认关（undefined=关闭，与后端 effectiveAppRules `!== true` 一致）；总开关切换走 config:save → 运行中全量重启。
   const enabled = config?.appRoutingEnabled === true;
   // 应用分流仅「智能分流」模式生效（与后端 effectiveAppRules smart-only 一致）：global/direct 下即便开关开也不生效。
@@ -23,7 +24,9 @@ export function AppPolicyPage() {
 
   const toggle = (v: boolean) => {
     if (!config) return;
-    void saveConfig({ ...config, appRoutingEnabled: v });
+    void editSettings(config, { appRoutingEnabled: v }).catch(() =>
+      toast.error(t('common.saveFailed'))
+    );
   };
 
   return (

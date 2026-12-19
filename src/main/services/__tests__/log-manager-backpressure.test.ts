@@ -58,6 +58,15 @@ describe('LogManager 背压（issue #210 根因 #1）', () => {
     for (const r of resolvers) r();
   }
 
+  it('keeps the most recent 1000 messages in chronological order across wraps', async () => {
+    blockWrites = false;
+    for (let i = 0; i < 2003; i++) manager.addLog('info', String(i), 'ring');
+    expect(manager.getLogs()).toHaveLength(1000);
+    expect(manager.getLogs()[0].message).toBe('1003');
+    expect(manager.getLogs(4).map((e) => e.message)).toEqual(['1999', '2000', '2001', '2002']);
+    await manager.flush();
+  });
+
   it('积压：pendingWrites 超 MAX_PENDING_WRITES 后丢弃落盘，但内存缓冲仍保留', async () => {
     const MAX = (LogManager as unknown as { MAX_PENDING_WRITES: number }).MAX_PENDING_WRITES;
     expect(MAX).toBeGreaterThan(0);

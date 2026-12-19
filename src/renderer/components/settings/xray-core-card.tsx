@@ -76,7 +76,7 @@ interface FailureLike {
 export function XrayCoreCard() {
   const { t } = useTranslation();
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   // 代理启停会改变 sidecar 运行态 → 随 proxyPhase 刷新；启停中禁止切换（主进程也会以 PROXY_BUSY 拒绝）。
   const proxyPhase = useAppStore((s) => s.proxyPhase);
   const proxyRunning = useAppStore((s) => s.connectionStatus?.proxyCore.running === true);
@@ -292,7 +292,7 @@ export function XrayCoreCard() {
 
   const handleTogglePrerelease = (checked: boolean) => {
     if (!config) return;
-    saveConfig({ ...config, xrayIncludePrerelease: checked }).catch(() =>
+    editSettings(config, { xrayIncludePrerelease: checked }).catch(() =>
       toast.error(t('common.saveFailed'))
     );
   };

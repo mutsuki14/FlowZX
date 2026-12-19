@@ -1,0 +1,93 @@
+name: Android verification
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android-release.yml', 'package.json']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android-release.yml', 'package.json']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_STORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Fetch pinned Android native library
+        run: bash android/ci/fetch-native.sh
+      - name: Build unsigned release variants
+        run: gradle -p android assembleRelease --no-daemon
+      - name: Check package, version and ABI for each APK
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          export PATH="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH"
+          echo "${PATH%%:*}" >> "$GITHUB_PATH"
+          mkdir dist-android
+          IFS=. read -r major minor patch <<< "$version"
+          code=$((major*10000 + minor*100 + patch))
+          for abi in arm64-v8a armeabi-v7a universal; do
+            apk="android/app/build/outputs/apk/release/app-$abi-release-unsigned.apk"
+            aapt dump badging "$apk" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='com.flowzx.android' versionCode='$code' versionName='$version'" "$RUNNER_TEMP/badging"
+            unzip -Z1 "$apk" > "$RUNNER_TEMP/entries"
+            suffix="-$abi"
+            if [[ $abi == universal ]]; then
+              suffix=''
+              for arch in arm64-v8a armeabi-v7a x86 x86_64; do grep -Fx "lib/$arch/libgojni.so" "$RUNNER_TEMP/entries"; done
+            else
+              grep -Fx "lib/$abi/libgojni.so" "$RUNNER_TEMP/entries"
+            fi
+            cp "$apk" "dist-android/FlowZX-Android${suffix}-v${version}.apk"
+          done
+      - name: Sign only for the release workflow, verify upgrade certificate
+        if: inputs.publish
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE:?Missing Android signing configuration}" "${KEY_ALIAS:?}" "${STORE_PASSWORD:?}" "${KEY_PASSWORD:?}"
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+          unset KEYSTORE
+          for apk in dist-android/*.apk; do
+            apksigner sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD "$apk"
+            apksigner verify --print-certs "$apk" > "$RUNNER_TEMP/certs"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 6538f1df2c31b66dca2a9936506dde3500480de159f5451423922f21570d5639' "$RUNNER_TEMP/certs"
+          done
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: release-android
+          path: dist-android/*.apk
+          if-no-files-found: error
+          retention-days: 5

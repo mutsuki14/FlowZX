@@ -27,7 +27,10 @@ interface AddCustomAppDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   config: UserConfig;
-  saveConfig: (config: UserConfig) => Promise<void>;
+  editSettings: (
+    config: UserConfig,
+    changes: import('../../../shared/settings-patch').SettingsPatch
+  ) => Promise<void>;
   geoLocalList: RuleResourceListItem[];
   /** 「前往规则资源」下载更多规则集：关对话框 + 切页。 */
   onGoToResources: () => void;
@@ -45,7 +48,7 @@ export function AddCustomAppDialog({
   open,
   onOpenChange,
   config,
-  saveConfig,
+  editSettings,
   geoLocalList,
   onGoToResources,
 }: AddCustomAppDialogProps) {
@@ -162,8 +165,7 @@ export function AddCustomAppDialog({
     };
 
     try {
-      await saveConfig({
-        ...config,
+      await editSettings(config, {
         customAppPresets: [...customPresets, newPreset],
         // 同注入默认 appRule（代理·跟全局），使 rule-sel-app selector 随本次添加重启一并 materialize。
         appRules: [...appRules, { appId: newId, action: 'proxy', enabled: true }],

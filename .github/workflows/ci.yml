@@ -51,3 +51,51 @@ jobs:
 
       - name: Build application
         run: npm run build
+
+  performance:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Compile and measure fixed workloads
+        run: |
+          npm ci
+          npm run build:main
+          node scripts/perf-regression.cjs > current.json
+          cat current.json
+      - name: Check out comparison revision
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: baseline
+          persist-credentials: false
+      - name: Compare on the same runner and repeat noisy regressions
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          (cd baseline && npm ci && npm run build:main)
+          cp scripts/perf-regression.cjs baseline/scripts/perf-regression.cjs
+          node baseline/scripts/perf-regression.cjs > baseline.json
+          if ! node scripts/perf-regression.cjs baseline.json > comparison.json; then
+            echo '::warning::Large timing change, repeating both measurements'
+            node baseline/scripts/perf-regression.cjs > baseline-repeat.json
+            node scripts/perf-regression.cjs baseline-repeat.json > comparison-repeat.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-medians
+          path: |
+            current.json
+            baseline*.json
+            comparison*.json
+          retention-days: 30

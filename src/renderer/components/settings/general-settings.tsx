@@ -2,7 +2,7 @@ import { useAppStore } from '@/store/app-store';
 import { toast } from 'sonner';
 import { api } from '@/ipc';
 import { useTranslation } from 'react-i18next';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { SettingsRow } from './settings-row';
 
@@ -23,7 +23,7 @@ type ToggleField =
 export function GeneralSettings() {
   const { t } = useTranslation();
   const config = useAppStore((state) => state.config);
-  const saveConfig = useAppStore((state) => state.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   // F29：密码哈希在 main，渲染端不读明文。输入框 write-only（恒空起始），是否已设密码经 IPC 查询。
   // macOS 关窗恒不退出 app（红灯关窗是平台惯例，shouldQuitOnAllWindowsClosed 对 darwin 恒 false）→
   // minimizeToTray 在 macOS 上完全无效，隐藏该开关（否则是个拨了没反应的死开关）。
@@ -48,7 +48,7 @@ export function GeneralSettings() {
       if (field === 'autoStart') {
         await api.autoStart.set(value);
       }
-      await saveConfig({ ...config, [field]: value });
+      await editSettings(config, { [field]: value });
       toast.success(t('settings.general.successUpdate'), { duration: 2000 });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('settings.general.failUpdate'));
@@ -227,28 +227,37 @@ function RuntimePanel() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.proxy.getStatus>>>();
   const [busy, setBusy] = useState(false);
-  const servers = useAppStore((s) => s.config?.servers);
+  const [expanded, setExpanded] = useState(false);
+  const pending = useAppStore((s) => s.connectionStatus?.proxyCore.pendingSettings);
+  const servers = useAppStore((s) => (expanded ? s.config?.servers : undefined));
+  const names = useMemo(() => new Map(servers?.map((s) => [s.id, s.name])), [servers]);
   useEffect(() => {
+    if (!expanded) return;
     let disposed = false;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
+      clearTimeout(timer);
+      if (disposed || document.hidden || inFlight) return;
+      inFlight = true;
       try {
-        if (!document.hidden) {
-          const next = await api.proxy.getStatus();
-          if (!disposed) setStatus(next);
-        }
+        const next = await api.proxy.diagnostics();
+        if (!disposed) setStatus(next);
       } catch {
         if (!disposed) setStatus(undefined);
       } finally {
-        if (!disposed) timer = setTimeout(refresh, 3000);
+        inFlight = false;
+        if (!disposed && !document.hidden) timer = setTimeout(refresh, 3000);
       }
     };
+    document.addEventListener('visibilitychange', refresh);
     void refresh();
     return () => {
       disposed = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
     };
-  }, []);
+  }, [expanded]);
   const apply = async () => {
     setBusy(true);
     try {
@@ -269,7 +278,7 @@ function RuntimePanel() {
   const runtime = status?.runtime;
   return (
     <div className="py-2 text-sm">
-      {status?.pendingSettings && (
+      {pending && (
         <div role="status" className="flex justify-between items-center">
           {t('ops.pending')}
           <button className="btn primary sm" disabled={busy} onClick={() => void apply()}>
@@ -277,25 +286,37 @@ function RuntimePanel() {
           </button>
         </div>
       )}
-      {runtime && (
-        <details>
-          <summary className="cursor-pointer">
-            {t('ops.runtime')} · {t(`ops.${runtime.phase}`)}
-          </summary>
-          <div>
-            {t('ops.memory')}: {runtime.heapMB} MiB · {t('ops.active')}: {runtime.active}/16{' '}
-            {status.pid ? ` · PID ${status.pid}` : ''}
-          </div>
-          <div>{t('ops.history')}</div>
-          {runtime.history.map((item, i) => (
-            <div key={`${item.at}-${i}`}>
-              {new Date(item.at).toLocaleTimeString()} · {t(`ops.${item.result}`)}{' '}
-              {item.serverId && servers?.find((s) => s.id === item.serverId)?.name}{' '}
-              {item.latency != null && `${item.latency} ms`}
+      <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
+        <summary className="cursor-pointer">
+          {t('ops.runtime')} {expanded && runtime && ` · ${t(`ops.${runtime.phase}`)}`}
+        </summary>
+        {expanded && runtime && (
+          <>
+            <div>
+              RSS {runtime.rssMB} MiB · CPU {runtime.cpu}%
             </div>
-          ))}
-        </details>
-      )}
+            <div>
+              {t('ops.startup')}: {runtime.startup?.ready ?? '-'} / {runtime.startup?.window ?? '-'}{' '}
+              / {runtime.startup?.mount ?? '-'} ms
+            </div>
+            <div>
+              {t('ops.coverage')}: {runtime.coverage.completed}/{runtime.coverage.total}
+            </div>
+            <div>
+              {t('ops.memory')}: {runtime.heapMB} MiB · {t('ops.active')}: {runtime.active}/16{' '}
+              {status?.pid ? ` · PID ${status.pid}` : ''}
+            </div>
+            <div>{t('ops.history')}</div>
+            {runtime.history.map((item, i) => (
+              <div key={`${item.at}-${i}`}>
+                {new Date(item.at).toLocaleTimeString()} · {t(`ops.${item.result}`)}{' '}
+                {item.serverId && names.get(item.serverId)}{' '}
+                {item.latency != null && `${item.latency} ms`}
+              </div>
+            ))}
+          </>
+        )}
+      </details>
     </div>
   );
 }

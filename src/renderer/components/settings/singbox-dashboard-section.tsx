@@ -12,7 +12,7 @@ import { Srow, Swt } from './conduit-controls';
  */
 export function SingboxDashboardSection() {
   const config = useAppStore((s) => s.config);
-  const saveConfig = useAppStore((s) => s.saveConfig);
+  const editSettings = useAppStore((s) => s.editSettings);
   const connectionStatus = useAppStore((s) => s.connectionStatus);
   const { t, i18n } = useTranslation();
 
@@ -44,7 +44,7 @@ export function SingboxDashboardSection() {
   if (!config) return null;
 
   const handleToggle = (value: boolean) => {
-    saveConfig({ ...config, singboxDashboard: value }).catch(() =>
+    editSettings(config, { singboxDashboard: value }).catch(() =>
       toast.error(t('common.saveFailed'))
     );
   };
