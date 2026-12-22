@@ -2712,7 +2712,7 @@ exports[`generateSingBoxConfig — characterization 快照（抽取前锁基线�
         "type": "selector",
       },
       {
-        "domain_resolver": "dns-bootstrap",
+        "domain_resolver": "dns-domestic",
         "tag": "direct",
         "type": "direct",
       },

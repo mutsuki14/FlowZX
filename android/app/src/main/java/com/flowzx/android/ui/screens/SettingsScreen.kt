@@ -72,6 +72,7 @@ import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
+import com.flowzx.android.vpn.DnsAddress
 import kotlinx.coroutines.launch
 
 private data class TextEditPrompt(
@@ -80,6 +81,7 @@ private data class TextEditPrompt(
     val initial: String,
     val presets: List<Pair<String, String>> = emptyList(),
     val numericOnly: Boolean = false,
+    val validate: (String) -> String? = { null },
     val onSave: (String) -> Unit
 )
 
@@ -126,7 +128,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
             SettingValueRow(
                 title = "远程 / 代理 DNS",
-                subtitle = "用于解析海外及代理域名（支持 DoH / DoT / UDP）",
+                subtitle = "用于解析海外及代理域名（支持 DoH / TCP / UDP，可自定义端口）",
                 value = settings.remoteDns,
                 onClick = {
                     editPrompt = TextEditPrompt(
@@ -136,8 +138,9 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         presets = listOf(
                             "Cloudflare DoH" to "https://1.1.1.1/dns-query",
                             "Google DoH" to "https://dns.google/dns-query",
-                            "Quad9 DoT" to "tls://dns.quad9.net"
+                            "Quad9 DoH" to "https://dns.quad9.net/dns-query"
                         ),
+                        validate = { DnsAddress.error(it, viaProxy = true) },
                         onSave = { v ->
                             if (v.isNotBlank()) repository.updateSettings { it.copy(remoteDns = v.trim()) }
                         }
@@ -148,7 +151,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
             SettingValueRow(
                 title = "直连 / 国内 DNS",
-                subtitle = "用于解析国内直连域名与节点域名",
+                subtitle = "用于解析国内直连域名（支持 DoH / DoQ / TCP / UDP，可自定义端口）",
                 value = settings.directDns,
                 onClick = {
                     editPrompt = TextEditPrompt(
@@ -160,6 +163,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                             "腾讯 DoH" to "https://doh.pub/dns-query",
                             "阿里 UDP" to "223.5.5.5"
                         ),
+                        validate = { DnsAddress.error(it, viaProxy = false) },
                         onSave = { v ->
                             if (v.isNotBlank()) repository.updateSettings { it.copy(directDns = v.trim()) }
                         }
@@ -540,6 +544,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
     editPrompt?.let { prompt ->
         var text by remember(prompt) { mutableStateOf(prompt.initial) }
+        val error = prompt.validate(text)
         AlertDialog(
             onDismissRequest = { editPrompt = null },
             title = { Text(prompt.title, fontWeight = FontWeight.Bold) },
@@ -549,6 +554,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         value = text,
                         onValueChange = { text = it },
                         label = { Text(prompt.label) },
+                        isError = error != null,
+                        supportingText = error?.let { { Text(it) } },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = if (prompt.numericOnly) KeyboardType.Number else KeyboardType.Uri
@@ -574,7 +581,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                Button(enabled = error == null, onClick = {
                     prompt.onSave(text)
                     editPrompt = null
                 }) { Text("保存") }

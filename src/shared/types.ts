@@ -355,7 +355,7 @@ export interface DnsConfig {
 // （isDomain=true 拒绝，保证零 bootstrap + route 直连放行确定）。详见 docs/design/issue147-node-dns-race-resolver.md §9.1。
 export interface CustomDnsUpstream {
   id: string; // 稳定 id，供 DnsConfig.nodeResolverPool / nodeResolverSingle 引用
-  spec: string; // 'https://223.5.5.5/dns-query'(DoH) | 'tls://<IP>:853'(DoT) | '<IP>'(裸 IP=UDP:53)
+  spec: string; // 'https://223.5.5.5/dns-query'(DoH) | 'tls://<IP>:853'(DoT) | 'udp://<IP>:53' | '<IP>'(裸 IP=UDP:53)；端口均可自定义
 }
 
 // ============================================================================

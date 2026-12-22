@@ -211,18 +211,29 @@ export function getNodeDialDomainResolver(
   return config?.enableIPv6 ? tag : { server: tag, strategy: 'prefer_ipv4' };
 }
 
+/** 用户是否把「国内 DNS」改成了非默认的有效地址（非法值会回退默认，不算）。 */
+function hasCustomDomesticDns(config: UserConfig | null | undefined): boolean {
+  const p = parseDnsServerSpec(config?.dnsConfig?.domesticDns);
+  return (
+    !!p &&
+    !(p.type === 'https' && p.server === 'doh.pub' && p.port === 443 && p.path === '/dns-query')
+  );
+}
+
 /**
  * 国内内容域名解析器 → server tag（根治 2026-06-28，对称 getNodeResolverTag；设计 dns-route-subsystem-overhaul §3.2）。
  * race on（resolveNodeDomainsAhead!==false，ProxyManager 经 effective config 反映 race server 就绪）→ 共用本地 race
  *   server（dns-node-race，多上游国内 DoH，与节点域名同一 server/上游池/预算）；off/未就绪 → fallback（调用点现状单上游）。
  * 数据流（子代理确证）：FakeIP 模式国内内容真实解析唯一落在 direct 出口的 default_domain_resolver（fallback=dns-bootstrap）；
  *   非 FakeIP 模式落在 region-local geosite-cn dns rule（fallback=dns-domestic）。两处 race on 共用同一 race server。
+ * 用户改过「国内 DNS」→ 恒用 dns-domestic：否则 race 默认开启时该设置对国内域名形同虚设。
  * 绝不在 off/未就绪返回 dns-node-race（防悬空引用 FATAL），与 getNodeResolverTag 同口径。
  */
 export function getDomesticResolverTag(
   config: UserConfig | null | undefined,
   fallback: string
 ): string {
+  if (hasCustomDomesticDns(config)) return 'dns-domestic';
   if (isNodeRaceOn(config)) {
     return DNS_NODE_RACE_TAG;
   }
@@ -284,12 +295,13 @@ export function tunLoopBypassServerIds(config: UserConfig): Set<string> {
   return ids;
 }
 
-/** 用户自定义国内 DNS 若为 IP（非 DoH 域名），返回 {ip, port} 供 TUN 直连放行/排除集；否则 null。 */
-export function getCustomDomesticDnsEndpoint(
-  config: UserConfig
-): { ip: string; port: number } | null {
-  const p = parseDnsServerSpec(config.dnsConfig?.domesticDns);
-  return p && !p.isDomain ? { ip: p.server, port: p.port } : null;
+/** 用户自定义国内 DNS（主 + 额外）中的 IP 型端点 {ip, port}，供 TUN 直连放行/排除集；域名型不含。 */
+export function getCustomDomesticDnsEndpoints(config: UserConfig): { ip: string; port: number }[] {
+  const extra = config.dnsConfig?.extraDomesticDns;
+  return [config.dnsConfig?.domesticDns, ...(Array.isArray(extra) ? extra : [])].flatMap((spec) => {
+    const p = typeof spec === 'string' ? parseDnsServerSpec(spec) : null;
+    return p && !p.isDomain ? [{ ip: p.server, port: p.port }] : [];
+  });
 }
 
 /**

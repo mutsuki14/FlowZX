@@ -18,7 +18,7 @@ import {
   effectiveAppRules,
   effectiveCustomRules,
   tunLoopBypassServerIds,
-  getCustomDomesticDnsEndpoint,
+  getCustomDomesticDnsEndpoints,
 } from './singbox-config-helpers';
 import { bypassLanCidrs, effectiveBypassLan } from '../../shared/system-proxy-bypass';
 import { cidrOverlapsAny, cidrContains } from '../../shared/ip';
@@ -279,8 +279,7 @@ export function buildInbounds(
         ...dedupe([...BOOTSTRAP_DIRECT_DNS_IPS, CONTROLLED_TUN_DNS_IP]).map((ip) => `${ip}/32`)
       );
       // 用户自定义的国内 DNS（IP 型）一并排除，防 WFP 进程匹配失效时回流死循环
-      const customDns = getCustomDomesticDnsEndpoint(config);
-      if (customDns) {
+      for (const customDns of getCustomDomesticDnsEndpoints(config)) {
         const cidr = hostToExcludeCidr(customDns.ip);
         if (cidr) excludeAddr.push(cidr);
       }

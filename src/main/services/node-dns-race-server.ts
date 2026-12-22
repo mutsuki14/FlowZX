@@ -8,6 +8,7 @@
  * scope 仅节点域名解析，不碰系统 DNS。
  */
 import * as dgram from 'dgram';
+import * as tls from 'tls';
 import {
   raceForward,
   type UpstreamQueryFn,
@@ -22,14 +23,15 @@ const PER_UPSTREAM_TIMEOUT_MS = 1500;
 
 type LogFn = (level: 'debug' | 'info' | 'warn' | 'error', message: string) => void;
 
-/** 单上游一次查询（无 timeout 包装）：DoH(https) fetch / UDP dgram / system 解析。dot 暂不支持（FAIL，由他者兜，二期）。 */
+/** 单上游一次查询（无 timeout 包装）：DoH(https) fetch / DoT(tls) / UDP dgram / system 解析。 */
 async function queryOneUpstream(
   up: ResolveUpstream,
   query: Uint8Array,
   signal: AbortSignal
 ): Promise<Uint8Array> {
   if (up.kind === 'doh' && !up.dot) {
-    const url = `https://${up.ip}:${up.port ?? 443}${up.path || '/dns-query'}`;
+    const host = up.ip?.includes(':') ? `[${up.ip}]` : up.ip;
+    const url = `https://${host}:${up.port ?? 443}${up.path || '/dns-query'}`;
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' },
@@ -39,13 +41,50 @@ async function queryOneUpstream(
     if (!resp.ok) throw new Error(`doh ${resp.status}`);
     return new Uint8Array(await resp.arrayBuffer());
   }
+  if (up.kind === 'doh') {
+    return dotQuery(up.ip as string, up.port ?? 853, query, signal);
+  }
   if (up.kind === 'udp') {
     return udpQuery(up.ip as string, up.port ?? 53, query, signal);
   }
   if (up.kind === 'system') {
     return systemQuery(query);
   }
-  throw new Error(`unsupported upstream kind: ${up.kind}${up.dot ? ' (dot)' : ''}`);
+  throw new Error(`unsupported upstream kind: ${up.kind}`);
+}
+
+/** DoT 查询（RFC 7858）：TLS 上收发「2 字节长度 + DNS 报文」。证书按上游 IP 校验。signal 触发即取消。 */
+function dotQuery(
+  ip: string,
+  port: number,
+  query: Uint8Array,
+  signal: AbortSignal
+): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('aborted'));
+    const sock = tls.connect({ host: ip, port });
+    let buf = Buffer.alloc(0);
+    const finish = (fn: () => void) => {
+      signal.removeEventListener('abort', onAbort);
+      sock.destroy();
+      fn();
+    };
+    const onAbort = () => finish(() => reject(new Error('aborted')));
+    signal.addEventListener('abort', onAbort, { once: true });
+    sock.on('secureConnect', () => {
+      const len = Buffer.alloc(2);
+      len.writeUInt16BE(query.length);
+      sock.write(Buffer.concat([len, query]));
+    });
+    sock.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (buf.length < 2) return;
+      const end = 2 + buf.readUInt16BE(0);
+      if (buf.length >= end) finish(() => resolve(new Uint8Array(buf.subarray(2, end))));
+    });
+    sock.on('error', (e) => finish(() => reject(e)));
+    sock.on('close', () => finish(() => reject(new Error('dot: connection closed'))));
+  });
 }
 
 /** UDP 明文查询：发 query 到 ip:port，收首个响应。signal 触发即取消。 */
@@ -56,7 +95,7 @@ function udpQuery(
   signal: AbortSignal
 ): Promise<Uint8Array> {
   return new Promise<Uint8Array>((resolve, reject) => {
-    const sock = dgram.createSocket('udp4');
+    const sock = dgram.createSocket(ip.includes(':') ? 'udp6' : 'udp4');
     let done = false;
     const finish = (fn: () => void) => {
       if (done) return;
@@ -72,18 +111,22 @@ function udpQuery(
     const onAbort = () => finish(() => reject(new Error('aborted')));
     if (signal.aborted) return onAbort();
     signal.addEventListener('abort', onAbort, { once: true });
-    sock.on('message', (msg, rinfo) => {
-      // 硬化：只接受来自该上游 IP:port 的响应，且响应 id 必须 == query id（前 2 字节）——
+    sock.on('message', (msg) => {
+      // 硬化：只接受来自该上游 IP:port 的响应（由下方 connect 在内核层过滤，免去 IPv6 多种写法的字符串比对），
+      // 且响应 id 必须 == query id（前 2 字节）——
       // 防 off-path UDP 注入伪造响应污染解析。不匹配 → 忽略继续等真响应（超时由上层 budget 兜）。
-      if (rinfo.address !== ip || rinfo.port !== port) return;
       if (msg.length >= 2 && query.length >= 2 && (msg[0] !== query[0] || msg[1] !== query[1])) {
         return;
       }
       finish(() => resolve(new Uint8Array(msg)));
     });
     sock.on('error', (e) => finish(() => reject(e)));
-    sock.send(query, port, ip, (e) => {
-      if (e) finish(() => reject(e));
+    sock.connect(port, ip, (e?: Error) => {
+      if (done) return;
+      if (e) return finish(() => reject(e));
+      sock.send(query, (err) => {
+        if (err) finish(() => reject(err));
+      });
     });
   });
 }

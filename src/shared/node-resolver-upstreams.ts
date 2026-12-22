@@ -51,15 +51,17 @@ export function parseCustomUpstream(
   if (p.type === 'udp') {
     return { id: c.id, kind: 'udp', ip: p.server, port: p.port, tier: 2 };
   }
-  // DoT（tls://）二期未实现：race server queryOneUpstream 对 dot 直接 throw（永远 FAIL）。
-  // 此处拒绝，避免 UI 接受 tls:// 上游、用户以为生效却静默全 FAIL。待 DoT 落地后改回 dot: p.type==='tls'。
-  if (p.type === 'tls') return null;
+  if (p.type === 'tls') {
+    return { id: c.id, kind: 'doh', ip: p.server, port: p.port, dot: true, tier: 1 };
+  }
+  // race server 跑在主进程（Node），没有 QUIC 客户端：h3:// / quic:// 必须拒绝，不能悄悄当 TCP DoH 发。
+  if (p.type !== 'https') return null;
   return {
     id: c.id,
     kind: 'doh',
     ip: p.server,
     port: p.port,
-    path: p.path || '/dns-query',
+    path: (p.path || '/dns-query') + (p.query ?? ''),
     dot: false,
     tier: 1,
   };

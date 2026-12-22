@@ -62,6 +62,14 @@ const autoResolvedStack = resolveTunStack('auto', platform);
 const LOCAL_PORT_MIN = 1024;
 const LOCAL_PORT_MAX = 65535;
 
+/** 主 DNS 输入校验：返回错误文案 key，合法为 null。`?` 参数 sing-box 传不出去，须明确拒绝而非悄悄丢掉。 */
+function dnsSpecError(spec: string): DnsErrorKey | null {
+  const parsed = parseDnsServerSpec(spec);
+  if (!parsed) return 'settings.advanced.dnsInvalid';
+  return parsed.query ? 'settings.advanced.dnsQueryUnsupported' : null;
+}
+type DnsErrorKey = 'settings.advanced.dnsInvalid' | 'settings.advanced.dnsQueryUnsupported';
+
 const DNS_DEFAULTS = {
   domesticDns: 'https://doh.pub/dns-query',
   foreignDns: 'https://dns.google/dns-query',
@@ -94,10 +102,10 @@ export function NetworkSettings() {
   const [speedTestUrl, setSpeedTestUrl] = useState(config?.speedTestUrl || DEFAULT_SPEED_TEST_URL);
   // 字段级校验错误内联（红框 + 红字，取代 toast；系统级/保存失败仍走 toast，与 §6 内联口径一致）。
   const [dnsError, setDnsError] = useState<{
-    domesticDns?: boolean;
-    foreignDns?: boolean;
-    extraDomestic?: boolean;
-    extraForeign?: boolean;
+    domesticDns?: DnsErrorKey | null;
+    foreignDns?: DnsErrorKey | null;
+    extraDomestic?: DnsErrorKey | null;
+    extraForeign?: DnsErrorKey | null;
   }>({});
   const [extraDomesticInput, setExtraDomesticInput] = useState('');
   const [extraForeignInput, setExtraForeignInput] = useState('');
@@ -198,8 +206,9 @@ export function NetworkSettings() {
   const addExtraDns = (key: 'extraDomesticDns' | 'extraForeignDns', raw: string) => {
     const trimmed = raw.trim();
     const errKey = key === 'extraDomesticDns' ? 'extraDomestic' : 'extraForeign';
-    if (!trimmed || !parseDnsServerSpec(trimmed)) {
-      setDnsError((p) => ({ ...p, [errKey]: true }));
+    const err = dnsSpecError(trimmed);
+    if (err) {
+      setDnsError((p) => ({ ...p, [errKey]: err }));
       return;
     }
     const existing = config.dnsConfig?.[key] ?? [];
@@ -212,7 +221,7 @@ export function NetworkSettings() {
     ) {
       updateDns({ [key]: [...existing, trimmed] });
     }
-    setDnsError((p) => ({ ...p, [errKey]: false }));
+    setDnsError((p) => ({ ...p, [errKey]: null }));
     if (key === 'extraDomesticDns') setExtraDomesticInput('');
     else setExtraForeignInput('');
   };
@@ -224,11 +233,12 @@ export function NetworkSettings() {
 
   const commitDns = (key: 'domesticDns' | 'foreignDns', raw: string) => {
     const v = raw.trim();
-    if (v && !parseDnsServerSpec(v)) {
-      setDnsError((prev) => ({ ...prev, [key]: true })); // 非法值内联标红，不落盘，保留输入待修正
+    const err = v ? dnsSpecError(v) : null;
+    if (err) {
+      setDnsError((prev) => ({ ...prev, [key]: err })); // 非法值内联标红，不落盘，保留输入待修正
       return;
     }
-    setDnsError((prev) => ({ ...prev, [key]: false }));
+    setDnsError((prev) => ({ ...prev, [key]: null }));
     const next = v || DNS_DEFAULTS[key]; // 清空即重置为默认
     if (key === 'domesticDns') setDomesticDns(next);
     else setForeignDns(next);
@@ -359,17 +369,17 @@ export function NetworkSettings() {
             value={domesticDns}
             onChange={(e) => {
               setDomesticDns(e.target.value);
-              if (dnsError.domesticDns) setDnsError((p) => ({ ...p, domesticDns: false }));
+              if (dnsError.domesticDns) setDnsError((p) => ({ ...p, domesticDns: null }));
             }}
             onBlur={() => commitDns('domesticDns', domesticDns)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
             }}
-            aria-invalid={dnsError.domesticDns}
-            style={errBorder(dnsError.domesticDns)}
+            aria-invalid={!!dnsError.domesticDns}
+            style={errBorder(!!dnsError.domesticDns)}
             placeholder={t('settings.advanced.domesticDnsPlaceholder')}
           />
-          {dnsError.domesticDns && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+          {dnsError.domesticDns && <p style={errText}>{t(dnsError.domesticDns)}</p>}
         </Srow>
         <Srow
           stacked
@@ -381,17 +391,17 @@ export function NetworkSettings() {
             value={foreignDns}
             onChange={(e) => {
               setForeignDns(e.target.value);
-              if (dnsError.foreignDns) setDnsError((p) => ({ ...p, foreignDns: false }));
+              if (dnsError.foreignDns) setDnsError((p) => ({ ...p, foreignDns: null }));
             }}
             onBlur={() => commitDns('foreignDns', foreignDns)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
             }}
-            aria-invalid={dnsError.foreignDns}
-            style={errBorder(dnsError.foreignDns)}
+            aria-invalid={!!dnsError.foreignDns}
+            style={errBorder(!!dnsError.foreignDns)}
             placeholder={t('settings.advanced.foreignDnsPlaceholder')}
           />
-          {dnsError.foreignDns && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+          {dnsError.foreignDns && <p style={errText}>{t(dnsError.foreignDns)}</p>}
         </Srow>
         <Srow
           stacked
@@ -405,11 +415,11 @@ export function NetworkSettings() {
             <div style={{ display: 'flex', gap: 6 }}>
               <input
                 className="input mono"
-                style={{ flex: 1, ...errBorder(dnsError.extraDomestic) }}
+                style={{ flex: 1, ...errBorder(!!dnsError.extraDomestic) }}
                 value={extraDomesticInput}
                 onChange={(e) => {
                   setExtraDomesticInput(e.target.value);
-                  if (dnsError.extraDomestic) setDnsError((p) => ({ ...p, extraDomestic: false }));
+                  if (dnsError.extraDomestic) setDnsError((p) => ({ ...p, extraDomestic: null }));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addExtraDns('extraDomesticDns', extraDomesticInput);
@@ -424,7 +434,7 @@ export function NetworkSettings() {
                 {t('settings.advanced.extraDnsAdd', '添加')}
               </button>
             </div>
-            {dnsError.extraDomestic && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+            {dnsError.extraDomestic && <p style={errText}>{t(dnsError.extraDomestic)}</p>}
             {(config.dnsConfig?.extraDomesticDns?.length ?? 0) > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {(config.dnsConfig?.extraDomesticDns ?? []).map((addr) => (
@@ -466,11 +476,11 @@ export function NetworkSettings() {
             <div style={{ display: 'flex', gap: 6 }}>
               <input
                 className="input mono"
-                style={{ flex: 1, ...errBorder(dnsError.extraForeign) }}
+                style={{ flex: 1, ...errBorder(!!dnsError.extraForeign) }}
                 value={extraForeignInput}
                 onChange={(e) => {
                   setExtraForeignInput(e.target.value);
-                  if (dnsError.extraForeign) setDnsError((p) => ({ ...p, extraForeign: false }));
+                  if (dnsError.extraForeign) setDnsError((p) => ({ ...p, extraForeign: null }));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addExtraDns('extraForeignDns', extraForeignInput);
@@ -485,7 +495,7 @@ export function NetworkSettings() {
                 {t('settings.advanced.extraDnsAdd', '添加')}
               </button>
             </div>
-            {dnsError.extraForeign && <p style={errText}>{t('settings.advanced.dnsInvalid')}</p>}
+            {dnsError.extraForeign && <p style={errText}>{t(dnsError.extraForeign)}</p>}
             {(config.dnsConfig?.extraForeignDns?.length ?? 0) > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {(config.dnsConfig?.extraForeignDns ?? []).map((addr) => (

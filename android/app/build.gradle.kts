@@ -87,4 +87,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.google.material)
     implementation(files("libs/libv2ray.aar"))
+
+    testImplementation("junit:junit:4.13.2")
 }

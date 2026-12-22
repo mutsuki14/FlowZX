@@ -33,8 +33,23 @@ describe('parseCustomUpstream — 强制纯 IP', () => {
       tier: 1,
     });
   });
-  it('IP-DoT(tls) → null（DoT 二期未实现，拒绝以免 UI 接受却永远 FAIL，review #2）', () => {
-    expect(parseCustomUpstream({ id: 'c', spec: 'tls://9.9.9.9:853' })).toBeNull();
+  it('IP-DoT(tls) → Tier1 dot，端口可自定义', () => {
+    expect(parseCustomUpstream({ id: 'c', spec: 'tls://9.9.9.9' })).toMatchObject({
+      dot: true,
+      port: 853,
+      tier: 1,
+    });
+    expect(parseCustomUpstream({ id: 'c', spec: 'tls://9.9.9.9:8853' })?.port).toBe(8853);
+  });
+  it('h3 / quic → null（主进程无 QUIC 客户端，不得当 TCP DoH 发）', () => {
+    expect(parseCustomUpstream({ id: 'c', spec: 'h3://1.1.1.1/dns-query' })).toBeNull();
+    expect(parseCustomUpstream({ id: 'c', spec: 'quic://1.1.1.1:853' })).toBeNull();
+  });
+  it('DoH 查询串保留', () => {
+    expect(parseCustomUpstream({ id: 'c', spec: 'https://1.1.1.1:8443/q?token=a' })).toMatchObject({
+      port: 8443,
+      path: '/q?token=a',
+    });
   });
   it('裸 IP / udp → Tier2 udp', () => {
     expect(parseCustomUpstream({ id: 'c', spec: '8.8.8.8' })).toMatchObject({

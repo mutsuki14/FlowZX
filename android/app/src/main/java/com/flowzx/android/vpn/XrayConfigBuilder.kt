@@ -9,6 +9,7 @@ import com.flowzx.android.model.ServerNode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -21,6 +22,8 @@ import java.net.URLDecoder
  * Generates a complete, valid Xray-core JSON configuration for libv2ray.CoreController.startLoop(config, tunFd).
  */
 object XrayConfigBuilder {
+    private const val DNS_REMOTE_TAG = "dns-remote"
+    private const val DNS_DIRECT_TAG = "dns-direct"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = false }
 
     fun build(
@@ -57,19 +60,7 @@ object XrayConfigBuilder {
                     put("statsOutboundDownlink", true)
                 })
             })
-            put("dns", buildJsonObject {
-                put("servers", buildJsonArray {
-                    add(JsonPrimitive(settings.remoteDns.ifBlank { "https://1.1.1.1/dns-query" }))
-                    if (settings.directDns.isNotBlank()) {
-                        add(buildJsonObject {
-                            put("address", settings.directDns)
-                            put("domains", buildJsonArray { add(JsonPrimitive("geosite:cn")) })
-                        })
-                    }
-                    add(JsonPrimitive("1.1.1.1"))
-                    add(JsonPrimitive("223.5.5.5"))
-                })
-            })
+            putDns(settings, proxyOutbound != null)
             put("inbounds", buildJsonArray {
                 // TUN inbound (bound to Android VpnService tunFd passed to startLoop)
                 add(buildJsonObject {
@@ -79,15 +70,7 @@ object XrayConfigBuilder {
                         put("name", "tun0")
                         put("MTU", settings.mtu)
                     })
-                    put("sniffing", buildJsonObject {
-                        put("enabled", settings.dnsSniffing)
-                        put("destOverride", buildJsonArray {
-                            add(JsonPrimitive("http"))
-                            add(JsonPrimitive("tls"))
-                            add(JsonPrimitive("quic"))
-                        })
-                        put("routeOnly", false)
-                    })
+                    put("sniffing", sniffing(settings, "http", "tls", "quic"))
                 })
                 // Local mixed inbound (HTTP + SOCKS5)
                 add(buildJsonObject {
@@ -98,13 +81,7 @@ object XrayConfigBuilder {
                     put("settings", buildJsonObject {
                         put("udp", true)
                     })
-                    put("sniffing", buildJsonObject {
-                        put("enabled", settings.dnsSniffing)
-                        put("destOverride", buildJsonArray {
-                            add(JsonPrimitive("http"))
-                            add(JsonPrimitive("tls"))
-                        })
-                    })
+                    put("sniffing", sniffing(settings, "http", "tls"))
                 })
             })
             put("outbounds", buildJsonArray {
@@ -120,10 +97,86 @@ object XrayConfigBuilder {
                     put("tag", "block")
                     put("protocol", "blackhole")
                 })
+                add(buildJsonObject {
+                    put("tag", "dns-out")
+                    put("protocol", "dns")
+                })
             })
             put("routing", buildRouting(settings, rules, proxyOutbound != null, extraOutboundTags))
         }
         return root.toString()
+    }
+
+    private fun JsonObjectBuilder.putDns(settings: AppSettings, hasProxy: Boolean) {
+        // 旧版本允许保存内核不支持的地址（如 tls://），此处回退默认，避免静默失效或内核无法启动
+        val remote = DnsAddress.parse(settings.remoteDns, viaProxy = true)
+            ?: DnsAddress(DnsAddress.DEFAULT_REMOTE)
+        val direct = DnsAddress.parse(settings.directDns, viaProxy = false)
+            ?: DnsAddress(DnsAddress.DEFAULT_DIRECT)
+        val allDirect = !hasProxy || settings.proxyMode == ProxyMode.DIRECT
+        val bootstrap = DnsAddress("223.5.5.5", 53)
+
+        put("dns", buildJsonObject {
+            put("queryStrategy", if (settings.ipv6Enabled) "UseIP" else "UseIPv4")
+            put("servers", buildJsonArray {
+                // 直连 DNS 自己的域名必须由引导服务器解析，否则会向自己查询自己
+                direct.bootstrapHost?.let { add(dnsServer(bootstrap, DNS_DIRECT_TAG, "full:$it", final = true)) }
+                if (settings.fakeIpEnabled) add(JsonPrimitive("fakedns"))
+                if (allDirect) {
+                    add(dnsServer(direct, DNS_DIRECT_TAG))
+                    add(dnsServer(bootstrap, DNS_DIRECT_TAG))
+                } else {
+                    // 备用服务器也走代理，避免代理域名的查询直连泄漏
+                    if (settings.proxyMode == ProxyMode.RULE) add(dnsServer(direct, DNS_DIRECT_TAG, "geosite:cn"))
+                    add(dnsServer(remote, DNS_REMOTE_TAG))
+                    add(dnsServer(DnsAddress("tcp://1.1.1.1"), DNS_REMOTE_TAG))
+                }
+            })
+        })
+        if (settings.fakeIpEnabled) {
+            put("fakedns", buildJsonArray {
+                add(fakePool("198.18.0.0/15"))
+                if (settings.ipv6Enabled) add(fakePool("fc00::/18"))
+            })
+        }
+    }
+
+    /** FakeIP 靠 fakedns 嗅探还原域名，因此即使关闭了域名嗅探也要保留这一项。 */
+    private fun sniffing(settings: AppSettings, vararg protocols: String): JsonObject = buildJsonObject {
+        put("enabled", settings.dnsSniffing || settings.fakeIpEnabled)
+        put("destOverride", buildJsonArray {
+            if (settings.fakeIpEnabled) add(JsonPrimitive("fakedns"))
+            if (settings.dnsSniffing) for (p in protocols) add(JsonPrimitive(p))
+        })
+        put("metadataOnly", !settings.dnsSniffing)
+        put("routeOnly", false)
+    }
+
+    private fun fakePool(cidr: String): JsonObject = buildJsonObject {
+        put("ipPool", cidr)
+        put("poolSize", 32768)
+    }
+
+    private fun dnsServer(
+        dns: DnsAddress,
+        tag: String,
+        domain: String? = null,
+        final: Boolean = false
+    ): JsonObject = buildJsonObject {
+        put("address", dns.address)
+        dns.port?.let { put("port", it) }
+        put("tag", tag)
+        if (domain != null) {
+            put("domains", buildJsonArray { add(JsonPrimitive(domain)) })
+            put("skipFallback", true)
+        }
+        if (final) put("finalQuery", true)
+    }
+
+    private fun inboundRule(inboundTag: String, outTag: String): JsonObject = buildJsonObject {
+        put("type", "field")
+        put("inboundTag", buildJsonArray { add(JsonPrimitive(inboundTag)) })
+        put("outboundTag", outTag)
     }
 
     private fun buildDirectOutbound(tag: String): JsonObject = buildJsonObject {
@@ -150,6 +203,17 @@ object XrayConfigBuilder {
         return buildJsonObject {
             put("domainStrategy", "IPIfNonMatch")
             put("rules", buildJsonArray {
+                // 应用发出的 DNS 查询交给内核 DNS 模块，用户设置的服务器与 FakeIP 才会生效
+                add(buildJsonObject {
+                    put("type", "field")
+                    put("inboundTag", buildJsonArray { add(JsonPrimitive("tun-in")) })
+                    put("port", "53")
+                    put("outboundTag", "dns-out")
+                })
+                // 内核自身的 DNS 请求按用途固定出口
+                add(inboundRule(DNS_DIRECT_TAG, "direct"))
+                if (hasProxy) add(inboundRule(DNS_REMOTE_TAG, "proxy"))
+
                 if (settings.proxyMode == ProxyMode.DIRECT) {
                     add(buildJsonObject {
                         put("type", "field")

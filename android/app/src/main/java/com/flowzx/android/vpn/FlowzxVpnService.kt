@@ -87,8 +87,9 @@ class FlowzxVpnService : VpnService() {
                     .setMtu(settings.mtu)
                     .addAddress("172.19.0.1", 30)
                     .addRoute("0.0.0.0", 0)
-                    .addDnsServer("1.1.1.1")
-                    .addDnsServer("223.5.5.5")
+                    // TUN 网段内的虚拟地址，:53 由内核接管。不能用 1.1.1.1 等公共 DNS：
+                    // 系统「私人 DNS（自动）」会对其改用 DoT :853，绕过接管
+                    .addDnsServer("172.19.0.2")
 
                 if (settings.ipv6Enabled) {
                     builder.addAddress("fdfe:dcba:9876::1", 126)
@@ -115,6 +116,9 @@ class FlowzxVpnService : VpnService() {
                 }
                 tunInterface = pfd
 
+                for ((dns, viaProxy) in listOf(settings.remoteDns to true, settings.directDns to false)) {
+                    DnsAddress.error(dns, viaProxy)?.let { repo.appendLog("WARN", "DNS $dns 已回退默认：$it") }
+                }
                 val configJson = XrayConfigBuilder.build(selected, settings, rules, repo.servers.value)
                 repo.appendLog(
                     "INFO",

@@ -3,7 +3,8 @@
  * loopback bind/send 不碰宿主网络栈（非 netns/iptables/TUN），安全。
  */
 import * as dgram from 'dgram';
-import { NodeDnsRaceServer } from '../node-dns-race-server';
+import * as net from 'net';
+import { NodeDnsRaceServer, makeDefaultUpstreamQuery } from '../node-dns-race-server';
 import { encodeDnsQuery, classifyDnsResponse, decodeDnsQuestion } from '../../../shared/dns-wire';
 import type { ResolvedUpstreams } from '../../../shared/node-resolver-upstreams';
 
@@ -258,5 +259,53 @@ describe('NodeDnsRaceServer (loopback)', () => {
     expect(server.isRunning()).toBe(false); // 不重建
     expect(server.getPort()).toBe(0);
     expect((server as unknown as { socket: dgram.Socket | null }).socket).toBeNull();
+  });
+});
+
+describe('makeDefaultUpstreamQuery — 真实 loopback 上游', () => {
+  it('UDP：IPv4 / IPv6 自定义端口', async () => {
+    for (const [type, ip] of [
+      ['udp4', '127.0.0.1'],
+      ['udp6', '0:0:0:0:0:0:0:1'], // 非规范写法：来源过滤不得依赖字符串相等
+    ] as const) {
+      const up = dgram.createSocket(type);
+      up.on('message', (m, r) =>
+        up.send(makeResponse(new Uint8Array(m), 'HIT'), r.port, r.address)
+      );
+      await new Promise<void>((r) => up.bind(0, ip, r));
+      try {
+        const resp = await makeDefaultUpstreamQuery()(
+          { id: 'u', kind: 'udp', ip, port: up.address().port, tier: 2 },
+          encodeDnsQuery('a.example.com', 7),
+          new AbortController().signal
+        );
+        expect(classifyDnsResponse(resp, TYPE_A)).toBe('HIT');
+      } finally {
+        up.close();
+      }
+    }
+  });
+
+  it('DoT：连接被对端关闭 → reject，不挂到超时', async () => {
+    const srv = net.createServer((s) => s.destroy());
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      await expect(
+        makeDefaultUpstreamQuery(60000)(
+          {
+            id: 't',
+            kind: 'doh',
+            dot: true,
+            ip: '127.0.0.1',
+            port: (srv.address() as net.AddressInfo).port,
+            tier: 1,
+          },
+          encodeDnsQuery('a.example.com', 7),
+          new AbortController().signal
+        )
+      ).rejects.toThrow();
+    } finally {
+      srv.close();
+    }
   });
 });

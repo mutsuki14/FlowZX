@@ -83,7 +83,11 @@ import {
   type PendingRuleSelector,
 } from './singbox-outbound-builder';
 import { NodeDnsRaceServer } from './node-dns-race-server';
-import { resolveUpstreams, DEFAULT_POOL_IDS } from '../../shared/node-resolver-upstreams';
+import {
+  resolveUpstreams,
+  parseCustomUpstream,
+  DEFAULT_POOL_IDS,
+} from '../../shared/node-resolver-upstreams';
 import {
   isEndpointProtocol,
   isAccountBasedProtocol,
@@ -400,6 +404,7 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
   private raceServerPort = 0;
   // issue #147 §E.1：本地 race server 的上游 IP（含内置+自定义），TUN 下经 route 直连放行防回环。race off / 未起 → []。
   private raceUpstreamIps: string[] = [];
+  private raceUpstreamPorts: number[] = [];
   // 杀核前「静默 StatsService」回调（停其到管理 API 的 Status/Connections gRPC 流）：核将死，提前 cancel 流避免 RST 噪音。
   private quiesceStats: (() => void) | null = null;
   // 事件驱动出口 re-probe 去重（item 1）：记上次因「选中 TS 节点 STATUS 翻 Running」已发过 re-probe 的 serverId。
@@ -1753,6 +1758,7 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
     this.nodeDnsRaceServer.stop();
     this.raceServerPort = 0;
     this.raceUpstreamIps = [];
+    this.raceUpstreamPorts = [];
     // 1.14 管理 API 客户端随核停（停订阅 + 关连接）。
     this.tailscaleApiClient?.stop();
     this.tailscaleApiClient = null;
@@ -3906,11 +3912,17 @@ done
   private async startNodeDnsRaceServer(config: UserConfig): Promise<void> {
     this.raceServerPort = 0;
     this.raceUpstreamIps = [];
+    this.raceUpstreamPorts = [];
     if (config.dnsConfig?.resolveNodeDomainsAhead === false) {
       this.nodeDnsRaceServer.stop();
       return;
     }
     const dns = config.dnsConfig;
+    for (const c of dns?.nodeResolverCustom ?? []) {
+      if (!parseCustomUpstream(c)) {
+        this.logToManager('warn', `节点解析上游不受支持，已忽略: ${c?.spec}`);
+      }
+    }
     const ups = resolveUpstreams(
       dns?.nodeResolverPool ?? DEFAULT_POOL_IDS,
       dns?.nodeResolverCustom
@@ -3918,6 +3930,7 @@ done
     try {
       this.raceServerPort = await this.nodeDnsRaceServer.start(ups);
       this.raceUpstreamIps = ups.directIps; // §E.1：自定义上游 route 直连放行（内置已在 bootstrap-direct，重复无害）
+      this.raceUpstreamPorts = [...ups.tier1, ...ups.tier2].flatMap((u) => u.port ?? []);
       this.logToManager(
         'info',
         `节点域名 race 解析就绪：127.0.0.1:${this.raceServerPort}（Tier1 ${ups.tier1.length} / Tier2 ${ups.tier2.length}）`
@@ -4653,6 +4666,7 @@ done
         },
         // §E.1：race 就绪时把上游 IP 传给 route 做直连放行（防 TUN 回环）；未就绪路径恒 []（零变化）。
         raceUpstreamIps: this.raceServerPort > 0 ? this.raceUpstreamIps : [],
+        raceUpstreamPorts: this.raceServerPort > 0 ? this.raceUpstreamPorts : [],
         defaultInterface: this.tunDefaultInterface ?? undefined,
         xrayDialRoutes,
         xrayProcessPath: xrayDialRoutes.length > 0 ? resourceManager.getXrayPath() : undefined,

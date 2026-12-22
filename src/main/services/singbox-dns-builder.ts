@@ -136,6 +136,16 @@ export function buildDnsConfig(
   if (userDnsConfig.foreignDns && !parseDnsServerSpec(userDnsConfig.foreignDns)) {
     log('warn', `境外 DNS 无法解析，已回退默认 dns.google: ${userDnsConfig.foreignDns}`);
   }
+  for (const spec of [
+    userDnsConfig.domesticDns,
+    userDnsConfig.foreignDns,
+    ...(userDnsConfig.extraDomesticDns ?? []),
+    ...(userDnsConfig.extraForeignDns ?? []),
+  ]) {
+    if (typeof spec === 'string' && parseDnsServerSpec(spec)?.query) {
+      log('warn', 'DoH 地址中的 ? 参数不被 sing-box 支持，已忽略该参数');
+    }
+  }
   // 由解析结果构造 dns server：域名型 DNS 需 domain_resolver 引导解析；DoH/DoH3 带 path；remote 走代理 detour。
   const buildUserDns = (tag: string, p: ParsedDnsServer, detour?: string): SingBoxDnsServer => ({
     tag,

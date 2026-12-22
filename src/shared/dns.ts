@@ -60,6 +60,11 @@ export interface ParsedDnsServer {
   port: number;
   /** 仅 https / h3，默认 /dns-query */
   path?: string;
+  /**
+   * DoH 地址里的查询串（含 '?'）。节点解析 race server 会带上；sing-box 的 path 字段会把 '?' 转义成 %3F，
+   * 主 DNS 无法表达 → 设置页据此拒绝，生成配置时告警。
+   */
+  query?: string;
   /** server 是否为域名（决定 sing-box 是否需要 domain_resolver 引导解析） */
   isDomain: boolean;
 }
@@ -119,11 +124,14 @@ export function parseDnsServerSpec(spec: string | undefined | null): ParsedDnsSe
       const u = new URL(s);
       const host = stripBrackets(u.hostname);
       if (!host) return null;
+      // 非 http(s) scheme 的 URL 不校验 IPv4：'999.1.1.1' 会被当域名收下 → 全数字点分但非合法 IPv4 一律拒
+      if (/^[\d.]+$/.test(host) && !isIpv4Literal(host)) return null;
       const port = u.port ? parseInt(u.port, 10) : defaultPort;
       if (!Number.isFinite(port) || port < 1 || port > 65535) return null;
       const result: ParsedDnsServer = { type, server: host, port, isDomain: !isIpLiteral(host) };
       if (withPath) {
         result.path = u.pathname && u.pathname !== '/' ? u.pathname : '/dns-query';
+        if (u.search) result.query = u.search;
       }
       return result;
     } catch {
@@ -131,11 +139,12 @@ export function parseDnsServerSpec(spec: string | undefined | null): ParsedDnsSe
     }
   };
 
-  if (s.startsWith('https://')) return fromUrl('https', 443, true);
-  if (s.startsWith('h3://')) return fromUrl('h3', 443, true);
-  if (s.startsWith('tls://')) return fromUrl('tls', 853, false);
-  if (s.startsWith('quic://')) return fromUrl('quic', 853, false);
-  if (s.startsWith('udp://')) return fromUrl('udp', 53, false);
+  const scheme = /^[a-z0-9]+:\/\//i.exec(s)?.[0].toLowerCase();
+  if (scheme === 'https://') return fromUrl('https', 443, true);
+  if (scheme === 'h3://') return fromUrl('h3', 443, true);
+  if (scheme === 'tls://') return fromUrl('tls', 853, false);
+  if (scheme === 'quic://') return fromUrl('quic', 853, false);
+  if (scheme === 'udp://') return fromUrl('udp', 53, false);
 
   // 裸 IP 字面量（无 scheme、无端口）→ UDP:53；去 IPv6 方括号
   if (isIpv4Literal(s) || isIpv6Literal(s)) {

@@ -12,7 +12,7 @@ import {
   effectiveCustomRules,
   effectiveAppRules,
   tunLoopBypassServerIds,
-  getCustomDomesticDnsEndpoint,
+  getCustomDomesticDnsEndpoints,
   getRequiredGeoCategories,
 } from '../singbox-config-helpers';
 import type { UserConfig, Rule, AppRule } from '../../../shared/types';
@@ -148,6 +148,13 @@ describe('getDomesticResolverTag — 根治 §3.2：race on→dns-node-race（�
     expect(getDomesticResolverTag(off, 'dns-bootstrap')).toBe('dns-bootstrap');
     expect(getDomesticResolverTag(off, 'dns-domestic')).toBe('dns-domestic');
   });
+  it('用户改过国内 DNS → 恒 dns-domestic；默认值 / 非法值不算', () => {
+    const tag = (domesticDns: string) =>
+      getDomesticResolverTag(mk({ dnsConfig: { domesticDns } as any }), 'dns-bootstrap');
+    expect(tag('tls://1.2.3.4:8853')).toBe('dns-domestic');
+    expect(tag('https://doh.pub/dns-query')).toBe('dns-node-race');
+    expect(tag('bad')).toBe('dns-node-race');
+  });
   it('config/dnsConfig 缺失 → 视作 race on（与 getNodeResolverTag 同口径 !==false）', () => {
     expect(getDomesticResolverTag(null, 'dns-bootstrap')).toBe('dns-node-race');
     expect(getDomesticResolverTag(mk({}), 'dns-domestic')).toBe('dns-node-race');
@@ -276,21 +283,29 @@ describe('tunLoopBypassServerIds — TUN 防回流节点集合', () => {
   });
 });
 
-describe('getCustomDomesticDnsEndpoint — 国内 DNS 为 IP 字面量才返回端点', () => {
+describe('getCustomDomesticDnsEndpoints — 国内 DNS 为 IP 字面量才返回端点', () => {
   const mk = (domesticDns?: string): UserConfig =>
     ({ dnsConfig: { domesticDns } }) as unknown as UserConfig;
 
   it('IP 型 DNS（udp://223.6.6.6 / 裸 IP）→ {ip, port}', () => {
-    expect(getCustomDomesticDnsEndpoint(mk('udp://223.6.6.6'))).toEqual({
-      ip: '223.6.6.6',
-      port: 53,
-    });
-    expect(getCustomDomesticDnsEndpoint(mk('223.6.6.6'))).toEqual({ ip: '223.6.6.6', port: 53 });
+    expect(getCustomDomesticDnsEndpoints(mk('udp://223.6.6.6'))).toEqual([
+      {
+        ip: '223.6.6.6',
+        port: 53,
+      },
+    ]);
+    expect(getCustomDomesticDnsEndpoints(mk('223.6.6.6'))).toEqual([{ ip: '223.6.6.6', port: 53 }]);
+  });
+  it('额外国内 DNS 的 IP 端点一并返回', () => {
+    const cfg = {
+      dnsConfig: { extraDomesticDns: ['tls://9.8.7.6:9953', 'tls://dot.pub', 'bad'] },
+    } as unknown as UserConfig;
+    expect(getCustomDomesticDnsEndpoints(cfg)).toEqual([{ ip: '9.8.7.6', port: 9953 }]);
   });
   it('DoH 域名 / 空 / 无效 → null（域名走 dns server，不进直连放行集）', () => {
-    expect(getCustomDomesticDnsEndpoint(mk('https://doh.pub/dns-query'))).toBeNull();
-    expect(getCustomDomesticDnsEndpoint(mk(undefined))).toBeNull();
-    expect(getCustomDomesticDnsEndpoint({} as UserConfig)).toBeNull();
+    expect(getCustomDomesticDnsEndpoints(mk('https://doh.pub/dns-query'))).toEqual([]);
+    expect(getCustomDomesticDnsEndpoints(mk(undefined))).toEqual([]);
+    expect(getCustomDomesticDnsEndpoints({} as UserConfig)).toEqual([]);
   });
 });
 
@@ -358,5 +373,31 @@ describe('getRequiredGeoCategories — 扫 customRules + appRules 收集 geo 类
 describe('parseDnsServerSpec — 非法输入 → null', () => {
   it('单边左括号（畸形 IPv6）→ null', () => {
     expect(parseDnsServerSpec('[::1')).toBeNull();
+  });
+  it('非法 IPv4 / 越界端口 → null', () => {
+    for (const s of [
+      'tls://999.1.1.1:853',
+      'udp://1.2.3',
+      'udp://1.2.3.4:0',
+      'udp://1.2.3.4:99999',
+    ])
+      expect(parseDnsServerSpec(s)).toBeNull();
+  });
+});
+
+describe('parseDnsServerSpec — 自定义端口', () => {
+  it.each(['udp', 'https', 'h3', 'tls', 'quic'])('%s://IP:端口（scheme 大小写不敏感）', (type) => {
+    for (const scheme of [type, type.toUpperCase()])
+      expect(parseDnsServerSpec(`${scheme}://1.2.3.4:18853`)).toMatchObject({
+        type,
+        server: '1.2.3.4',
+        port: 18853,
+      });
+  });
+  it('DoH 查询串单独给出，供调用方拒绝或携带', () => {
+    expect(parseDnsServerSpec('https://a.test/q?token=x')).toMatchObject({
+      path: '/q',
+      query: '?token=x',
+    });
   });
 });

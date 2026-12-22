@@ -47,7 +47,7 @@ import {
   DOMESTIC_BANK_AND_STOCK_DOMAINS,
   effectiveCustomRules,
   effectiveAppRules,
-  getCustomDomesticDnsEndpoint,
+  getCustomDomesticDnsEndpoints,
   getLocalGeoRuleSets,
   getRequiredGeoCategories,
   applyRuleSetPrune,
@@ -83,8 +83,10 @@ export interface RouteConfigDeps {
   onDegraded: () => void;
   // issue #147：本地 race server 的【自定义】上游 IP（内置 ali/dnspod 已在 BOOTSTRAP_DIRECT_DNS_IPS）。
   // TUN 下主进程 race server 对这些 IP 的 DoH/UDP 查询若不直连放行 → 进 TUN → 经代理节点 → 节点解析又回 race server → 回环死锁。
-  // 故在 hijack-dns 之前直连放行（:53/:443；DoT :853 二期未实现、不放行，见下方 port 注释）。缺省 [] = race off / 无自定义上游（零变化）。
+  // 故在 hijack-dns 之前直连放行（:53/:443 + raceUpstreamPorts）。缺省 [] = race off / 无自定义上游（零变化）。
   raceUpstreamIps?: string[];
+  /** 上述 race 上游实际使用的端口（自定义端口 / DoT 853），与 raceUpstreamIps 一并放行。 */
+  raceUpstreamPorts?: number[];
   /** macOS TUN 启动前按节点目标路由解析出的上游接口；仅在结果一致且可信时设置。 */
   defaultInterface?: string;
   /**
@@ -269,16 +271,16 @@ export function buildRouteConfig(
   // C. 强制引导核心 DNS 直连（必须在 hijack-dns 之前！）
   // 把已知 bootstrap DNS IP 放在 hijack-dns 之前，无论哪个进程发包都走直连，彻底断环。
   // 注意：这里只应该放国内的 DNS IP。如果放 8.8.8.8，会导致用户去 ping 8.8.8.8 时走直连被墙！
-  const customDomesticDns = getCustomDomesticDnsEndpoint(config);
+  const customDomesticDns = getCustomDomesticDnsEndpoints(config);
   rules.push({
     ip_cidr: [
       // bootstrap-direct 国内 DNS（含 1.12.12.12 DNSPod IP-DoH）：单一真值 shared/dns#BOOTSTRAP_DIRECT_DNS_IPS，
       // 与 SystemDnsManager 的受控 DNS IP 选择守卫共用（受控 IP 绝不能落此列表，否则逃逸 hijack）。
       ...BOOTSTRAP_DIRECT_DNS_IPS.map((ip) => `${ip}/32`),
       // 用户自定义的国内 DNS（IP 型）也须在 hijack-dns 之前直连放行，否则其 53 端口查询会被劫持成 FakeIP
-      ...(customDomesticDns
-        ? [hostToExcludeCidr(customDomesticDns.ip)].filter((c): c is string => c !== null)
-        : []),
+      ...customDomesticDns
+        .map((d) => hostToExcludeCidr(d.ip))
+        .filter((c): c is string => c !== null),
       // 方案B：DNS 接管的内网 LAN 解析器（dns-lan 指向它）必须在 hijack-dns 之前直连放行，否则其 :53 查询会被
       // hijack-dns 抢走 → 内网域名解析成环。经 hostToExcludeCidr 族自适应（v4 /32 / v6 /128；pickLanResolverIp
       // 现仅 IPv4，未来 IPv6 不再误拼 /32），非 IP 返 null 时 skip（getLanResolverForDns 已保证私网 IP）。
@@ -291,10 +293,13 @@ export function buildRouteConfig(
         .map((ip) => hostToExcludeCidr(ip))
         .filter((c): c is string => c !== null),
     ],
-    // :53=UDP / :443=DoH（恒）。DoT(:853) 二期未实现——race server queryOneUpstream 不支持 dot、
-    // parseCustomUpstream 已拒 tls://，故无任何 DoT 上游，不为永不工作的协议开无用端口。
-    // 待 DoT 落地后再按「上游中确有 dot」精确放行 853，而非按「有自定义上游」的浅条件。
-    port: dedupe([53, 443, ...(customDomesticDns ? [customDomesticDns.port] : [])]),
+    // :53=UDP / :443=DoH（恒）+ 自定义国内 DNS / race 上游实际用到的端口（DoT 853、任意自定义端口）。
+    port: dedupe([
+      53,
+      443,
+      ...customDomesticDns.map((d) => d.port),
+      ...(deps.raceUpstreamPorts ?? []),
+    ]),
     action: 'route',
     outbound: 'direct',
   });
