@@ -1,6 +1,6 @@
 package com.flowzx.android.ui.screens
 
-import android.content.pm.ApplicationInfo
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,10 +63,17 @@ import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.model.RoutingRule
 import com.flowzx.android.model.RuleType
 import com.flowzx.android.model.ServerNode
+import com.flowzx.android.ui.components.AppPickerDialog
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.theme.LocalConduitColors
+import com.flowzx.android.vpn.GeoAssets
+import com.flowzx.android.vpn.GeoCodes
+import com.flowzx.android.vpn.OutboundBuilder
+import com.flowzx.android.vpn.RuleValidator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class RuleFilter(val label: String) {
     ALL("全部"),
@@ -422,6 +429,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text("GeoSite / GeoIP 仅按常见域名近似判断，实际以内核匹配为准。", fontSize = 11.sp, color = c.fgFaint)
                     if (tested && testInput.isNotBlank()) {
                         if (matched != null) {
                             ConduitPill(
@@ -464,6 +472,10 @@ private fun RuleEditorDialog(
     var targetServerId by remember { mutableStateOf(initial?.targetServerId ?: servers.firstOrNull()?.id) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var showAppPicker by remember { mutableStateOf(false) }
+    val geo by produceState<GeoCodes?>(null) { this.value = withContext(Dispatchers.IO) { GeoAssets.prepare(context) } }
+    val problem = remember(ruleType, value, geo) { RuleValidator.error(ruleType.key, value, geo) }
+    val usable = remember(servers) { servers.filter { OutboundBuilder.problem(it) == null } }
+    val targetMissing = action == "node" && usable.none { it.id == targetServerId }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -493,6 +505,8 @@ private fun RuleEditorDialog(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text(ruleType.hint) },
+                    isError = value.isNotBlank() && problem != null,
+                    supportingText = if (value.isNotBlank() && problem != null) ({ Text(problem) }) else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -505,6 +519,9 @@ private fun RuleEditorDialog(
                         Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("从已安装应用选择", fontSize = 12.sp)
+                    }
+                    if (action != "direct" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        Text("按应用代理或拦截需要 Android 10 及以上，本机仅「直连」有效。", fontSize = 11.sp, color = c.warn)
                     }
                 }
 
@@ -524,7 +541,7 @@ private fun RuleEditorDialog(
                 )
 
                 if (action == "node") {
-                    if (servers.isEmpty()) {
+                    if (usable.isEmpty()) {
                         Text("暂无可选节点，请先添加订阅或节点。", fontSize = 11.sp, color = c.warn)
                     } else {
                         Text("选择出口节点", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
@@ -532,7 +549,7 @@ private fun RuleEditorDialog(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            servers.forEach { srv ->
+                            usable.forEach { srv ->
                                 val sel = srv.id == targetServerId
                                 ConduitPill(
                                     text = srv.name,
@@ -556,7 +573,7 @@ private fun RuleEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = value.isNotBlank(),
+                enabled = problem == null && !targetMissing,
                 onClick = { onSave(ruleType.key, value, action, targetServerId, note) }
             ) { Text("保存") }
         },
@@ -566,40 +583,13 @@ private fun RuleEditorDialog(
     )
 
     if (showAppPicker) {
-        val installedApps = remember {
-            val pm = context.packageManager
-            pm.getInstalledApplications(0)
-                .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
-                .map { pm.getApplicationLabel(it).toString() to it.packageName }
-                .sortedBy { it.first.lowercase() }
-        }
-        AlertDialog(
-            onDismissRequest = { showAppPicker = false },
-            title = { Text("选择已安装应用", fontWeight = FontWeight.Bold) },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    itemsIndexed(installedApps) { _, (label, pkg) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    value = pkg
-                                    if (note.isBlank()) note = label
-                                    showAppPicker = false
-                                }
-                                .padding(vertical = 6.dp)
-                        ) {
-                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                            Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAppPicker = false }) { Text("关闭") }
+        AppPickerDialog(
+            title = "选择已安装应用",
+            onDismiss = { showAppPicker = false },
+            onPick = { app ->
+                value = app.packageName
+                if (note.isBlank()) note = app.label
+                showAppPicker = false
             }
         )
     }

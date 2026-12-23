@@ -1,22 +1,15 @@
 package com.flowzx.android.vpn
 
-import android.net.Uri
-import android.util.Base64
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.RoutingRule
 import com.flowzx.android.model.ServerNode
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.net.URLDecoder
 
 /**
  * Generates a complete, valid Xray-core JSON configuration for libv2ray.CoreController.startLoop(config, tunFd).
@@ -24,30 +17,45 @@ import java.net.URLDecoder
 object XrayConfigBuilder {
     private const val DNS_REMOTE_TAG = "dns-remote"
     private const val DNS_DIRECT_TAG = "dns-direct"
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = false }
-
+    /**
+     * @param geo 可用的规则集名称；null = 不校验
+     * @param uidOf 包名 → UID；null = 系统不支持按应用匹配（Android 10 以下）
+     * @throws UnsupportedNodeException 需要代理但没有可用节点。绝不能退化成直连，否则会暴露真实 IP。
+     */
     fun build(
         node: ServerNode?,
         settings: AppSettings,
         rules: List<RoutingRule>,
-        allServers: List<ServerNode> = emptyList()
+        allServers: List<ServerNode> = emptyList(),
+        geo: GeoCodes? = null,
+        uidOf: ((String) -> Int?)? = null,
+        warn: (String) -> Unit = {}
     ): String {
-        val proxyOutbound = node?.let { buildProxyOutbound(it, "proxy") }
+        val proxyOutbound = if (settings.proxyMode == ProxyMode.DIRECT) null
+        else OutboundBuilder.build(node ?: throw UnsupportedNodeException("请先选择一个节点"), "proxy")
+
         val serverById = allServers.associateBy { it.id }
-        val extraOutbounds = mutableListOf<JsonObject>()
-        val extraOutboundTags = mutableSetOf<String>()
-        if (settings.proxyMode == ProxyMode.RULE) {
-            for (rule in rules) {
-                if (!rule.enabled || rule.action != "node") continue
-                val targetId = rule.targetServerId ?: continue
-                val tag = "node-$targetId"
-                if (tag in extraOutboundTags) continue
-                val targetNode = serverById[targetId] ?: continue
-                val ob = buildProxyOutbound(targetNode, tag) ?: continue
-                extraOutbounds.add(ob)
-                extraOutboundTags.add(tag)
-            }
+        val extraOutbounds = LinkedHashMap<String, JsonObject>()
+        val activeRules = if (settings.proxyMode != ProxyMode.RULE) emptyList() else rules.filter { rule ->
+            // 应用包名的「直连」由系统 VPN 名单处理（PerAppPlan）
+            if (!rule.enabled || (rule.type == "package_name" && rule.action == "direct")) return@filter false
+            val problem = RuleValidator.error(rule.type, rule.value, geo)
+                ?: if (rule.type == "package_name" && uidOf == null) "按应用代理或拦截需要 Android 10 及以上" else null
+            if (problem != null) warn("已跳过规则 ${rule.value}：$problem")
+            problem == null
         }
+        for (rule in activeRules) {
+            if (rule.action != "node") continue
+            val target = serverById[rule.targetServerId]
+            val tag = "node-${rule.targetServerId}"
+            if (tag in extraOutbounds) continue
+            val problem = if (target == null) "节点不存在" else OutboundBuilder.problem(target)
+            if (problem == null) extraOutbounds[tag] = OutboundBuilder.build(target!!, tag)
+            else warn("规则 ${rule.value} 的指定节点不可用，改走当前节点：$problem")
+        }
+        val matchApps = activeRules.any { it.type == "package_name" }
+        if (matchApps && settings.fakeIpEnabled) warn("存在按应用代理或拦截的规则，本次连接已停用 FakeIP")
+        val effective = if (matchApps) settings.copy(fakeIpEnabled = false) else settings
 
         val root = buildJsonObject {
             put("log", buildJsonObject {
@@ -60,7 +68,7 @@ object XrayConfigBuilder {
                     put("statsOutboundDownlink", true)
                 })
             })
-            putDns(settings, proxyOutbound != null)
+            putDns(effective, proxyOutbound != null)
             put("inbounds", buildJsonArray {
                 // TUN inbound (bound to Android VpnService tunFd passed to startLoop)
                 add(buildJsonObject {
@@ -70,7 +78,7 @@ object XrayConfigBuilder {
                         put("name", "tun0")
                         put("MTU", settings.mtu)
                     })
-                    put("sniffing", sniffing(settings, "http", "tls", "quic"))
+                    put("sniffing", sniffing(effective, matchApps, "http", "tls", "quic"))
                 })
                 // Local mixed inbound (HTTP + SOCKS5)
                 add(buildJsonObject {
@@ -81,18 +89,13 @@ object XrayConfigBuilder {
                     put("settings", buildJsonObject {
                         put("udp", true)
                     })
-                    put("sniffing", sniffing(settings, "http", "tls"))
+                    put("sniffing", sniffing(effective, matchApps, "http", "tls"))
                 })
             })
             put("outbounds", buildJsonArray {
-                if (settings.proxyMode == ProxyMode.DIRECT || proxyOutbound == null) {
-                    add(buildDirectOutbound("direct"))
-                    if (proxyOutbound != null) add(proxyOutbound)
-                } else {
-                    add(proxyOutbound)
-                    for (ob in extraOutbounds) add(ob)
-                    add(buildDirectOutbound("direct"))
-                }
+                if (proxyOutbound != null) add(proxyOutbound)
+                for (ob in extraOutbounds.values) add(ob)
+                add(buildDirectOutbound("direct"))
                 add(buildJsonObject {
                     put("tag", "block")
                     put("protocol", "blackhole")
@@ -102,7 +105,7 @@ object XrayConfigBuilder {
                     put("protocol", "dns")
                 })
             })
-            put("routing", buildRouting(settings, rules, proxyOutbound != null, extraOutboundTags))
+            put("routing", buildRouting(settings, activeRules, proxyOutbound != null, extraOutbounds.keys, uidOf))
         }
         return root.toString()
     }
@@ -141,15 +144,18 @@ object XrayConfigBuilder {
         }
     }
 
-    /** FakeIP 靠 fakedns 嗅探还原域名，因此即使关闭了域名嗅探也要保留这一项。 */
-    private fun sniffing(settings: AppSettings, vararg protocols: String): JsonObject = buildJsonObject {
+    /**
+     * FakeIP 靠 fakedns 嗅探还原域名，因此即使关闭了域名嗅探也要保留这一项。
+     * [keepIp]：按应用匹配要用连接的原始目标 IP 查询归属，嗅探到的域名只能用于路由，不能改写目标。
+     */
+    private fun sniffing(settings: AppSettings, keepIp: Boolean, vararg protocols: String): JsonObject = buildJsonObject {
         put("enabled", settings.dnsSniffing || settings.fakeIpEnabled)
         put("destOverride", buildJsonArray {
             if (settings.fakeIpEnabled) add(JsonPrimitive("fakedns"))
             if (settings.dnsSniffing) for (p in protocols) add(JsonPrimitive(p))
         })
         put("metadataOnly", !settings.dnsSniffing)
-        put("routeOnly", false)
+        put("routeOnly", keepIp)
     }
 
     private fun fakePool(cidr: String): JsonObject = buildJsonObject {
@@ -191,7 +197,8 @@ object XrayConfigBuilder {
         settings: AppSettings,
         rules: List<RoutingRule>,
         hasProxy: Boolean,
-        extraOutboundTags: Set<String>
+        extraOutboundTags: Set<String>,
+        uidOf: ((String) -> Int?)?
     ): JsonObject {
         val defaultTag = when {
             !hasProxy || settings.proxyMode == ProxyMode.DIRECT -> "direct"
@@ -233,7 +240,6 @@ object XrayConfigBuilder {
 
                 if (settings.proxyMode == ProxyMode.RULE) {
                     for (rule in rules) {
-                        if (!rule.enabled) continue
                         val outTag = when (rule.action) {
                             "direct" -> "direct"
                             "reject" -> "block"
@@ -245,15 +251,22 @@ object XrayConfigBuilder {
                             else -> if (hasProxy) "proxy" else "direct"
                         }
                         val v = rule.value.trim()
-                        if (v.isEmpty()) continue
                         when (rule.type) {
                             "domain" -> add(fieldDomainRule("full:$v", outTag))
                             "domain_suffix" -> add(fieldDomainRule("domain:$v", outTag))
-                            "domain_keyword" -> add(fieldDomainRule(v, outTag))
+                            "domain_keyword" -> add(fieldDomainRule("keyword:$v", outTag))
                             "domain_regex" -> add(fieldDomainRule("regexp:$v", outTag))
                             "geosite" -> add(fieldDomainRule("geosite:$v", outTag))
                             "ip_cidr" -> add(fieldIpRule(v, outTag))
                             "geoip" -> add(fieldIpRule("geoip:$v", outTag))
+                            // AAR 的 ProcessFinder 以 UID 字符串作为进程名
+                            "package_name" -> uidOf?.invoke(v)?.let { uid ->
+                                add(buildJsonObject {
+                                    put("type", "field")
+                                    put("process", buildJsonArray { add(JsonPrimitive(uid.toString())) })
+                                    put("outboundTag", outTag)
+                                })
+                            }
                         }
                     }
                 }
@@ -278,203 +291,5 @@ object XrayConfigBuilder {
         put("type", "field")
         put("ip", buildJsonArray { add(JsonPrimitive(expr)) })
         put("outboundTag", outTag)
-    }
-
-    private fun buildProxyOutbound(node: ServerNode, tag: String = "proxy"): JsonObject? {
-        val raw = node.rawUri.trim()
-        return when (node.protocol.lowercase()) {
-            "vless" -> buildVlessOutbound(node, raw, tag)
-            "vmess" -> buildVmessOutbound(node, raw, tag)
-            "trojan" -> buildTrojanOutbound(node, raw, tag)
-            "shadowsocks" -> buildShadowsocksOutbound(node, raw, tag)
-            else -> null
-        }
-    }
-
-    private fun buildVlessOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
-        val uri = runCatching { Uri.parse(raw) }.getOrNull()
-        val uuid = uri?.userInfo?.substringBefore(":") ?: ""
-        val encryption = uri?.getQueryParameter("encryption")?.ifBlank { "none" } ?: "none"
-        val flow = uri?.getQueryParameter("flow") ?: ""
-        val stream = buildStreamSettings(uri, node.network, node.security, node.address)
-
-        return buildJsonObject {
-            put("tag", tag)
-            put("protocol", "vless")
-            put("settings", buildJsonObject {
-                put("vnext", buildJsonArray {
-                    add(buildJsonObject {
-                        put("address", node.address)
-                        put("port", node.port)
-                        put("users", buildJsonArray {
-                            add(buildJsonObject {
-                                put("id", uuid)
-                                put("encryption", encryption)
-                                if (flow.isNotBlank()) put("flow", flow)
-                            })
-                        })
-                    })
-                })
-            })
-            put("streamSettings", stream)
-        }
-    }
-
-    private fun buildTrojanOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
-        val uri = runCatching { Uri.parse(raw) }.getOrNull()
-        val password = uri?.userInfo?.let { URLDecoder.decode(it, "UTF-8") } ?: ""
-        val security = uri?.getQueryParameter("security")?.ifBlank { "tls" } ?: "tls"
-        val stream = buildStreamSettings(uri, node.network, security, node.address)
-
-        return buildJsonObject {
-            put("tag", tag)
-            put("protocol", "trojan")
-            put("settings", buildJsonObject {
-                put("servers", buildJsonArray {
-                    add(buildJsonObject {
-                        put("address", node.address)
-                        put("port", node.port)
-                        put("password", password)
-                    })
-                })
-            })
-            put("streamSettings", stream)
-        }
-    }
-
-    private fun buildVmessOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
-        val obj = runCatching {
-            val b64 = raw.removePrefix("vmess://").trim()
-            val decoded = String(Base64.decode(b64, Base64.DEFAULT))
-            json.parseToJsonElement(decoded).jsonObject
-        }.getOrNull()
-
-        val uuid = obj?.get("id")?.jsonPrimitive?.content ?: ""
-        val scy = obj?.get("scy")?.jsonPrimitive?.content?.ifBlank { "auto" } ?: "auto"
-        val net = obj?.get("net")?.jsonPrimitive?.content?.ifBlank { "tcp" } ?: "tcp"
-        val tls = obj?.get("tls")?.jsonPrimitive?.content ?: ""
-        val sni = obj?.get("sni")?.jsonPrimitive?.content?.ifBlank {
-            obj["host"]?.jsonPrimitive?.content ?: node.address
-        } ?: node.address
-        val host = obj?.get("host")?.jsonPrimitive?.content ?: ""
-        val path = obj?.get("path")?.jsonPrimitive?.content ?: "/"
-
-        return buildJsonObject {
-            put("tag", tag)
-            put("protocol", "vmess")
-            put("settings", buildJsonObject {
-                put("vnext", buildJsonArray {
-                    add(buildJsonObject {
-                        put("address", node.address)
-                        put("port", node.port)
-                        put("users", buildJsonArray {
-                            add(buildJsonObject {
-                                put("id", uuid)
-                                put("security", scy)
-                            })
-                        })
-                    })
-                })
-            })
-            put("streamSettings", buildJsonObject {
-                put("network", if (net == "tcp") "raw" else net)
-                put("security", if (tls.equals("tls", true)) "tls" else "none")
-                if (tls.equals("tls", true)) {
-                    put("tlsSettings", buildJsonObject {
-                        put("serverName", sni)
-                        put("allowInsecure", false)
-                    })
-                }
-                if (net == "ws") {
-                    put("wsSettings", buildJsonObject {
-                        put("path", path.ifBlank { "/" })
-                        if (host.isNotBlank()) {
-                            put("headers", buildJsonObject { put("Host", host) })
-                        }
-                    })
-                }
-            })
-        }
-    }
-
-    private fun buildShadowsocksOutbound(node: ServerNode, raw: String, tag: String): JsonObject {
-        val uri = runCatching { Uri.parse(raw) }.getOrNull()
-        val userInfo = uri?.userInfo ?: ""
-        val decoded = if (userInfo.contains(":")) {
-            userInfo
-        } else {
-            runCatching { String(Base64.decode(userInfo, Base64.URL_SAFE or Base64.NO_PADDING)) }
-                .getOrDefault(userInfo)
-        }
-        val method = decoded.substringBefore(":").ifBlank { "aes-256-gcm" }
-        val password = decoded.substringAfter(":", "")
-
-        return buildJsonObject {
-            put("tag", tag)
-            put("protocol", "shadowsocks")
-            put("settings", buildJsonObject {
-                put("servers", buildJsonArray {
-                    add(buildJsonObject {
-                        put("address", node.address)
-                        put("port", node.port)
-                        put("method", method)
-                        put("password", password)
-                    })
-                })
-            })
-        }
-    }
-
-    private fun buildStreamSettings(
-        uri: Uri?,
-        defaultNetwork: String,
-        defaultSecurity: String,
-        fallbackHost: String
-    ): JsonObject {
-        val net = (uri?.getQueryParameter("type") ?: defaultNetwork).lowercase().ifBlank { "tcp" }
-        val sec = (uri?.getQueryParameter("security") ?: defaultSecurity).lowercase().ifBlank { "none" }
-        val sni = uri?.getQueryParameter("sni")?.ifBlank { fallbackHost } ?: fallbackHost
-        val fp = uri?.getQueryParameter("fp")?.ifBlank { "chrome" } ?: "chrome"
-        val host = uri?.getQueryParameter("host") ?: ""
-        val path = uri?.getQueryParameter("path") ?: "/"
-        val serviceName = uri?.getQueryParameter("serviceName") ?: ""
-
-        return buildJsonObject {
-            put("network", if (net == "tcp") "raw" else net)
-            put("security", sec)
-            when (sec) {
-                "tls" -> put("tlsSettings", buildJsonObject {
-                    put("serverName", sni)
-                    put("fingerprint", fp)
-                    put("allowInsecure", uri?.getQueryParameter("allowInsecure") == "1")
-                })
-                "reality" -> put("realitySettings", buildJsonObject {
-                    put("serverName", sni)
-                    put("fingerprint", fp)
-                    put("publicKey", uri?.getQueryParameter("pbk") ?: "")
-                    put("shortId", uri?.getQueryParameter("sid") ?: "")
-                    uri?.getQueryParameter("spx")?.takeIf { it.isNotBlank() }?.let { put("spiderX", it) }
-                })
-            }
-            when (net) {
-                "ws" -> put("wsSettings", buildJsonObject {
-                    put("path", path.ifBlank { "/" })
-                    if (host.isNotBlank()) {
-                        put("headers", buildJsonObject { put("Host", host) })
-                    }
-                })
-                "grpc" -> put("grpcSettings", buildJsonObject {
-                    put("serviceName", serviceName)
-                })
-                "xhttp", "splithttp" -> put("xhttpSettings", buildJsonObject {
-                    put("path", path.ifBlank { "/" })
-                    if (host.isNotBlank()) put("host", host)
-                })
-                "httpupgrade" -> put("httpupgradeSettings", buildJsonObject {
-                    put("path", path.ifBlank { "/" })
-                    if (host.isNotBlank()) put("host", host)
-                })
-            }
-        }
     }
 }

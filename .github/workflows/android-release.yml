@@ -39,6 +39,8 @@ jobs:
           gradle-version: 8.11.1
       - name: Fetch pinned Android native library
         run: bash android/ci/fetch-native.sh
+      - name: Unit tests
+        run: gradle -p android testDebugUnitTest --no-daemon
       - name: Build unsigned release variants
         run: gradle -p android assembleRelease --no-daemon
       - name: Check package, version and ABI for each APK

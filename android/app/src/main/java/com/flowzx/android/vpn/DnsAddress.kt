@@ -56,11 +56,11 @@ data class DnsAddress(val address: String, val port: Int? = null, val bootstrapH
             else -> "地址无效。支持 https://、quic://、tcp://、udp://IP 或 IP，可加 :端口"
         }
 
-        private fun isIpv4(s: String): Boolean = s.split('.').let { p ->
+        fun isIpv4(s: String): Boolean = s.split('.').let { p ->
             p.size == 4 && p.all { it.length in 1..3 && it.all { c -> c in '0'..'9' } && it.toInt() <= 255 }
         }
 
-        private fun isIpv6(s: String): Boolean =
+        fun isIpv6(s: String): Boolean =
             s.count { it == ':' } >= 2 && runCatching { URI("udp://[$s]").host != null }.getOrDefault(false)
     }
 }

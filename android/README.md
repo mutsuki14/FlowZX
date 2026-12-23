@@ -4,9 +4,11 @@ Native **Kotlin + Jetpack Compose** Android client following FlowZX's **Conduit*
 
 ## Features
 - **Conduit UI**: 5-tab navigation (Home, Nodes & Subscriptions, Rules, Logs, Settings) with automatic system/light/dark theme switching.
-- **Dual-Core Subscription Support**: Choose preferred core (`sing-box` or `Xray`) when adding subscriptions; incompatible protocols automatically fall back to `sing-box`.
-- **Protocol Parser**: Supports Base64 subscriptions and `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` / `hy2://`, `tuic://` share URIs.
-- **Android Native**: `VpnService` TUN lifecycle, foreground status notification, Quick Settings Tile (`FlowzxTileService`), TCP latency testing, and DataStore persistence.
+- **Xray core**: VLESS, VMess, Trojan and Shadowsocks. Hysteria2, TUIC and other nodes the bundled core cannot run are listed as unsupported and refuse to connect; they never fall back to a direct connection.
+- **Subscriptions**: Clash YAML and Base64, scheduled updates, and node identity (selection, pins, custom names, rule targets) preserved across refreshes.
+- **Per-app proxy**: allow or bypass lists. Package-name rules that proxy or reject need Android 10+ and disable FakeIP for that connection.
+- **Protocol Parser**: Supports `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` / `hy2://`, `tuic://` share URIs.
+- **Android Native**: `VpnService` TUN lifecycle, foreground status notification, Quick Settings Tile (`FlowzxTileService`), URL latency testing through each node (isolated `:probe` process), and DataStore persistence.
 
 ## Build
 Open the `android/` directory in **Android Studio (Ladybug+)** with JDK 17, or run:

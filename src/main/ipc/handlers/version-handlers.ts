@@ -24,6 +24,7 @@ interface VersionInfo {
 }
 
 import { CoreUpdateService } from '../../services/CoreUpdateService';
+import { safeExternalUrl } from '../../../shared/url';
 
 export function registerVersionHandlers(coreUpdateService?: CoreUpdateService): void {
   registerIpcHandler<void, VersionInfo>(
@@ -59,7 +60,9 @@ export function registerVersionHandlers(coreUpdateService?: CoreUpdateService): 
   registerIpcHandler<string, boolean>(
     IPC_CHANNELS.SHELL_OPEN_EXTERNAL,
     async (_event: IpcMainInvokeEvent, url: string) => {
-      await shell.openExternal(url);
+      const safeUrl = safeExternalUrl(url);
+      if (!safeUrl) throw new Error('Unsupported external URL');
+      await shell.openExternal(safeUrl);
       return true;
     }
   );

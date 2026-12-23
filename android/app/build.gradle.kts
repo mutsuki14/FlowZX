@@ -86,6 +86,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.google.material)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.snakeyaml.engine)
     implementation(files("libs/libv2ray.aar"))
 
     testImplementation("junit:junit:4.13.2")

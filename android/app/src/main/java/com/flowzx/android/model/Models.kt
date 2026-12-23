@@ -4,12 +4,6 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 @Serializable
-enum class PreferredCore(val label: String) {
-    SING_BOX("sing-box"),
-    XRAY("Xray")
-}
-
-@Serializable
 enum class ProxyMode(val label: String, val desc: String) {
     RULE("规则模式", "按规则分流，国内直连、海外代理"),
     GLOBAL("全局模式", "全部流量经由当前选中节点"),
@@ -45,8 +39,6 @@ data class SubscriptionItem(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val url: String,
-    val preferredCore: PreferredCore = PreferredCore.SING_BOX,
-    val autoUpdate: Boolean = false,
     val userAgent: String = "",
     val lastUpdated: Long = System.currentTimeMillis(),
     val nodeCount: Int = 0,
@@ -63,25 +55,14 @@ data class ServerNode(
     val subscriptionId: String? = null,
     val network: String = "tcp",
     val security: String = "",
-    val useXrayCore: Boolean = false,
     val pinned: Boolean = false,
-    val latencyMs: Int? = null,
-    val rawUri: String = ""
+    val latencyMs: Int? = null, // null = 未测速，LATENCY_FAILED = 测速失败
+    val rawUri: String = "",
+    val originName: String = "", // 订阅给出的名称；刷新订阅时用于对应旧节点
+    val customName: Boolean = false // 用户重命名过，刷新时保留 name
 ) {
-    fun canUseXrayCore(): Boolean {
-        val p = protocol.lowercase()
-        if (p !in setOf("vless", "vmess", "trojan", "shadowsocks")) return false
-        val n = network.lowercase()
-        if (n == "http" || n == "h2") return false
-        if (security.lowercase() == "reality" && (n == "ws" || n == "httpupgrade")) return false
-        return true
-    }
-
-    fun effectiveCore(): PreferredCore {
-        val n = network.lowercase()
-        if (n == "xhttp" || n == "splithttp") return PreferredCore.XRAY
-        if (useXrayCore && canUseXrayCore()) return PreferredCore.XRAY
-        return PreferredCore.SING_BOX
+    companion object {
+        const val LATENCY_FAILED = -1
     }
 }
 
@@ -131,17 +112,16 @@ data class TrafficStats(
 )
 
 @Serializable
-enum class TunStack(val label: String) {
-    MIXED("mixed"),
-    SYSTEM("system"),
-    GVISOR("gvisor")
+enum class PerAppMode(val label: String) {
+    ONLY("仅选中应用走 VPN"),
+    BYPASS("选中应用不走 VPN")
 }
 
 @Serializable
 enum class SubProxyPolicy(val label: String) {
-    FOLLOW("跟随订阅"),
-    PROXY("全部代理"),
-    DIRECT("全部直连")
+    FOLLOW("自动"),
+    PROXY("经代理"),
+    DIRECT("直连")
 }
 
 @Serializable
@@ -162,11 +142,12 @@ data class AppSettings(
     val fakeIpEnabled: Boolean = true,
     val dnsSniffing: Boolean = true,
     // TUN & Network
-    val tunStack: TunStack = TunStack.MIXED,
     val mtu: Int = 9000,
     val mixedPort: Int = 7890,
     val allowLan: Boolean = false,
     val perAppProxyEnabled: Boolean = false,
+    val perAppMode: PerAppMode = PerAppMode.ONLY,
+    val perAppPackages: Set<String> = emptySet(),
     val autoStartOnBoot: Boolean = false,
     val bypassLan: Boolean = true,
     val ipv6Enabled: Boolean = false,
@@ -178,6 +159,5 @@ data class AppSettings(
     val speedTestUrl: String = "https://www.gstatic.com/generate_204",
     val autoUpdateHours: Int = 0, // 0 = off, 6, 12, 24
     // Core & Logging
-    val defaultPreferredCore: PreferredCore = PreferredCore.SING_BOX,
     val logLevel: LogLevel = LogLevel.INFO
 )

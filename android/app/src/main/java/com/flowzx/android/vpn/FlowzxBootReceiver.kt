@@ -14,22 +14,21 @@ import kotlinx.coroutines.launch
  */
 class FlowzxBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_LOCKED_BOOT_COMPLETED
-        ) return
+        // 不监听 LOCKED_BOOT_COMPLETED：解锁前读不到节点与设置
+        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val repo = (context.applicationContext as FlowzxApp).repository
-                val settings = repo.loadSettingsBlocking()
+                repo.awaitLoaded()
+                val settings = repo.settings.value
                 if (settings.autoStartOnBoot && VpnService.prepare(context) == null) {
                     repo.appendLog("INFO", "Boot completed: auto-starting FlowZX VPN")
                     runCatching {
                         context.startForegroundService(
                             Intent(context, FlowzxVpnService::class.java).apply {
-                                this.action = FlowzxVpnService.ACTION_START
+                                action = FlowzxVpnService.ACTION_START
                             }
                         )
                     }.onFailure { err ->

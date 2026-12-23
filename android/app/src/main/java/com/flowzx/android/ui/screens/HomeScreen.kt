@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ProxyMode
+import com.flowzx.android.model.ServerNode
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
@@ -77,6 +78,7 @@ fun HomeScreen(
     val c = LocalConduitColors.current
     val haptics = LocalHapticFeedback.current
     val connState by repository.connectionState.collectAsState()
+    val connError by repository.connectionError.collectAsState()
     val servers by repository.servers.collectAsState()
     val selectedId by repository.selectedServerId.collectAsState()
     val settings by repository.settings.collectAsState()
@@ -137,7 +139,7 @@ fun HomeScreen(
         ) {
             Column {
                 Text("FlowZX", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.fg)
-                Text("Android · sing-box & Xray", fontSize = 12.sp, color = c.fgFaint)
+                Text("Android · Xray", fontSize = 12.sp, color = c.fgFaint)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -203,10 +205,13 @@ fun HomeScreen(
                                     ConduitPill(region, c.surface3, c.fg)
                                 }
                                 ConduitPill(selectedNode.protocol.uppercase(), c.flowWeak, c.flowHi)
-                                ConduitPill(selectedNode.effectiveCore().label, c.surface3, c.fgDim)
                                 selectedNode.latencyMs?.let { ms ->
-                                    SignalBars(ms)
-                                    Text("${ms}ms", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                    if (ms == ServerNode.LATENCY_FAILED) {
+                                        Text("测速失败", fontSize = 11.sp, color = c.err)
+                                    } else {
+                                        SignalBars(ms)
+                                        Text("${ms}ms", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                    }
                                 }
                             }
                         }
@@ -257,6 +262,8 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                connError?.let { Text("连接失败：$it", fontSize = 12.sp, color = c.err) }
 
                 HorizontalDivider(color = c.hair)
 

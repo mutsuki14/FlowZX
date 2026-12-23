@@ -2,7 +2,7 @@ package com.flowzx.android.vpn
 
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ProxyMode
-import com.flowzx.android.model.ServerNode
+import com.flowzx.android.data.ProtocolParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,6 +11,8 @@ import org.junit.Test
 import java.io.File
 
 class DnsConfigTest {
+    private val node = ProtocolParser.parseUri("ss://aes-128-gcm:pw@127.0.0.1:1#n")!!
+
     private fun direct(s: String) = DnsAddress.parse(s, viaProxy = false)
 
     @Test
@@ -37,8 +39,8 @@ class DnsConfigTest {
 
     @Test
     fun fakeIpToggleControlsConfig() {
-        val on = XrayConfigBuilder.build(null, AppSettings(fakeIpEnabled = true, dnsSniffing = false), emptyList())
-        val off = XrayConfigBuilder.build(null, AppSettings(fakeIpEnabled = false), emptyList())
+        val on = XrayConfigBuilder.build(node, AppSettings(fakeIpEnabled = true, dnsSniffing = false), emptyList())
+        val off = XrayConfigBuilder.build(node, AppSettings(fakeIpEnabled = false), emptyList())
         assertTrue(on.contains("\"destOverride\":[\"fakedns\"]") && on.contains("198.18.0.0/15"))
         assertFalse(off.contains("fakedns"))
     }
@@ -47,7 +49,6 @@ class DnsConfigTest {
     @Test
     fun dumpConfigs() {
         val dir = System.getenv("XRAY_CONFIG_DIR") ?: return
-        val node = ServerNode(id = "n", name = "n", protocol = "shadowsocks", address = "127.0.0.1", port = 1)
         val addresses = mapOf(
             "udp" to "127.0.0.1:15399", "tcp" to "tcp://127.0.0.1:15399", "doq" to "quic://127.0.0.1:15398",
             "old" to "tls://x.test", "doh" to "https://doh.pub/dns-query"

@@ -1,6 +1,7 @@
 /**
  * URL 安全工具（跨进程纯函数）。
  */
+import { LOGIN_ITEMS_SETTINGS_URL } from './constants';
 
 /**
  * 把任意来源的字符串安全归一化为 http(s) URL：仅 http: / https: 协议放行，返回规范化 href；
@@ -15,4 +16,13 @@ export function safeHttpUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * 渲染端请求用系统程序打开的外链白名单：http(s) + macOS「登录项」设置深链。
+ * 其余 scheme（file: / smb: / 自定义协议处理器等）可触发本地程序执行，一律返回 null。
+ */
+export function safeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  return raw === LOGIN_ITEMS_SETTINGS_URL ? raw : safeHttpUrl(raw);
 }

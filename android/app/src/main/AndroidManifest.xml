@@ -60,13 +60,17 @@
         <receiver
             android:name=".vpn.FlowzxBootReceiver"
             android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- 测速会改写内核的进程级全局状态，必须与 VPN 隔离在不同进程 -->
+        <provider
+            android:name=".vpn.DelayProbe"
+            android:authorities="${applicationId}.probe"
+            android:exported="false"
+            android:process=":probe" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

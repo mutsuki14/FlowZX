@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,7 +71,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
-import com.flowzx.android.model.PreferredCore
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.ui.components.ConduitCard
@@ -82,6 +80,7 @@ import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.detectRegionBadge
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
+import com.flowzx.android.vpn.OutboundBuilder
 import kotlinx.coroutines.launch
 
 private class IndexedNode(val node: ServerNode) {
@@ -108,7 +107,6 @@ fun ServersScreen(repository: FlowzxRepository) {
     val servers by repository.servers.collectAsState()
     val subscriptions by repository.subscriptions.collectAsState()
     val selectedId by repository.selectedServerId.collectAsState()
-    val settings by repository.settings.collectAsState()
 
     var selectedGroup by remember { mutableStateOf("ALL") } // ALL | MANUAL | sub.id
     var searchQuery by remember { mutableStateOf("") }
@@ -126,6 +124,8 @@ fun ServersScreen(repository: FlowzxRepository) {
     var pingDone by remember { mutableIntStateOf(0) }
     var pingTotal by remember { mutableIntStateOf(0) }
     var isRefreshingSub by remember { mutableStateOf(false) }
+    var subError by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     val groupFiltered = remember(servers, selectedGroup) {
         when (selectedGroup) {
@@ -149,7 +149,13 @@ fun ServersScreen(repository: FlowzxRepository) {
         val pinned = compareByDescending<IndexedNode> { it.node.pinned }
         filtered.sortWith(when (sortMode) {
             NodeSortMode.DEFAULT -> pinned
-            NodeSortMode.LATENCY -> pinned.thenBy { it.node.latencyMs ?: Int.MAX_VALUE }
+            NodeSortMode.LATENCY -> pinned.thenBy {
+                when (val ms = it.node.latencyMs) {
+                    null -> Int.MAX_VALUE - 1
+                    ServerNode.LATENCY_FAILED -> Int.MAX_VALUE
+                    else -> ms
+                }
+            }
             NodeSortMode.NAME -> pinned.thenBy { it.name }
             NodeSortMode.PROTOCOL -> pinned.thenBy { it.protocol }
         })
@@ -183,7 +189,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                         if (!isRefreshingSub && subscriptions.isNotEmpty()) {
                             isRefreshingSub = true
                             scope.launch {
-                                repository.refreshAllSubscriptions()
+                                val failed = repository.refreshAllSubscriptions()
+                                subError = if (failed.isEmpty()) null
+                                else "更新失败，已保留原有节点：${failed.joinToString("、")}（原因见日志）"
                                 isRefreshingSub = false
                             }
                         }
@@ -255,6 +263,15 @@ fun ServersScreen(repository: FlowzxRepository) {
             }
         }
 
+        subError?.let { msg ->
+            Text(
+                text = "$msg（点按关闭）",
+                fontSize = 12.sp,
+                color = c.err,
+                modifier = Modifier.fillMaxWidth().clickable { subError = null }
+            )
+        }
+
         // Subscription Group Tabs
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -287,7 +304,6 @@ fun ServersScreen(repository: FlowzxRepository) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(activeSub.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.fg)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ConduitPill("优先 ${activeSub.preferredCore.label}", c.flowWeak, c.flowHi)
                             Text("${activeSub.nodeCount} 节点", fontSize = 11.sp, color = c.fgFaint)
                         }
                     }
@@ -296,7 +312,8 @@ fun ServersScreen(repository: FlowzxRepository) {
                             if (!isRefreshingSub) {
                                 isRefreshingSub = true
                                 scope.launch {
-                                    repository.refreshSubscription(activeSub.id)
+                                    subError = repository.refreshSubscription(activeSub.id).exceptionOrNull()
+                                        ?.let { "「${activeSub.name}」更新失败，已保留原有节点：${it.message}" }
                                     isRefreshingSub = false
                                 }
                             }
@@ -355,7 +372,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                     tint = c.fgDim
                 )
             }
-            IconButton(onClick = { repository.clearUnreachableServers() }) {
+            IconButton(onClick = { confirmClear = true }) {
                 Icon(Icons.Rounded.CleaningServices, contentDescription = "清理失效节点", tint = c.fgDim)
             }
         }
@@ -388,7 +405,7 @@ fun ServersScreen(repository: FlowzxRepository) {
             ConduitCard {
                 Text("暂无匹配节点", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                 Text(
-                    "点击右上角「+ 订阅」添加订阅链接（支持 Clash YAML 与 Base64，可选优先 sing-box 或 Xray），或点击链接图标从剪贴板批量导入。",
+                    "点击右上角「+ 订阅」添加订阅链接（支持 Clash YAML 与 Base64），或点击链接图标从剪贴板批量导入。",
                     fontSize = 12.sp,
                     color = c.fgFaint
                 )
@@ -438,13 +455,9 @@ fun ServersScreen(repository: FlowzxRepository) {
     if (showAddSubDialog) {
         SubscriptionEditorDialog(
             initial = null,
-            defaultCore = settings.defaultPreferredCore,
             onDismiss = { showAddSubDialog = false },
-            onConfirm = { name, url, preferredCore, ua ->
-                scope.launch {
-                    repository.addSubscription(name, url, preferredCore, ua)
-                    showAddSubDialog = false
-                }
+            onConfirm = { name, url, ua ->
+                repository.addSubscription(name, url, ua).map { showAddSubDialog = false }
             }
         )
     }
@@ -453,11 +466,40 @@ fun ServersScreen(repository: FlowzxRepository) {
     editingSub?.let { sub ->
         SubscriptionEditorDialog(
             initial = sub,
-            defaultCore = sub.preferredCore,
             onDismiss = { editingSub = null },
-            onConfirm = { name, url, preferredCore, ua ->
-                repository.updateSubscription(sub.id, name, url, preferredCore, ua)
+            onConfirm = { name, url, ua ->
+                repository.updateSubscription(sub.id, name, url, ua)
                 editingSub = null
+                Result.success(Unit)
+            }
+        )
+    }
+
+    // Clear Failed Nodes Confirmation
+    if (confirmClear) {
+        val failed = servers.count { it.latencyMs == ServerNode.LATENCY_FAILED }
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清理失效节点", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (failed == 0) "没有测速失败的节点。请先测速，未测速的节点不会被清理。"
+                    else "将删除全部分组中测速失败的 $failed 个节点，未测速的节点会保留。若当前网络异常，建议重新测速后再清理。"
+                )
+            },
+            confirmButton = {
+                if (failed > 0) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = c.err, contentColor = Color.White),
+                        onClick = {
+                            repository.clearUnreachableServers()
+                            confirmClear = false
+                        }
+                    ) { Text("删除 $failed 个") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(if (failed > 0) "取消" else "知道了") }
             }
         )
     }
@@ -505,6 +547,7 @@ fun ServersScreen(repository: FlowzxRepository) {
             title = { Text(node.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutboundBuilder.problem(node)?.let { Text(it, fontSize = 12.sp, color = c.warn) }
                     ActionRow("单节点测速", Icons.Rounded.Speed) {
                         scope.launch { repository.testSingleLatency(node.id) }
                         actionNode = null
@@ -512,15 +555,6 @@ fun ServersScreen(repository: FlowzxRepository) {
                     ActionRow(if (node.pinned) "取消置顶收藏" else "置顶收藏 ⭐", Icons.Rounded.PushPin) {
                         repository.togglePinServer(node.id)
                         actionNode = null
-                    }
-                    if (node.canUseXrayCore()) {
-                        ActionRow(
-                            "切换内核（当前：${node.effectiveCore().label}）",
-                            Icons.Rounded.Bolt
-                        ) {
-                            repository.toggleServerCore(node.id)
-                            actionNode = null
-                        }
                     }
                     if (node.rawUri.isNotBlank()) {
                         ActionRow("复制分享链接", Icons.Rounded.ContentCopy) {
@@ -610,6 +644,7 @@ private fun NodeCardItem(
     onMore: () -> Unit
 ) {
     val c = LocalConduitColors.current
+    val unsupported = remember(node.rawUri, node.protocol) { OutboundBuilder.problem(node) != null }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -658,9 +693,10 @@ private fun NodeCardItem(
                         }
                         if (!compact) {
                             ConduitPill(node.protocol.uppercase(), c.flowWeak, c.flowHi)
-                            ConduitPill(node.effectiveCore().label, c.surface3, c.fgDim)
                         }
-                        node.latencyMs?.let { ms ->
+                        if (unsupported) ConduitPill("不支持", c.warnWeak, c.warn)
+                        else if (node.latencyMs == ServerNode.LATENCY_FAILED) Text("失败", fontSize = 10.sp, color = c.err)
+                        else node.latencyMs?.let { ms ->
                             SignalBars(ms)
                             Text(
                                 text = "${ms}ms",
@@ -682,16 +718,16 @@ private fun NodeCardItem(
 @Composable
 private fun SubscriptionEditorDialog(
     initial: SubscriptionItem?,
-    defaultCore: PreferredCore,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, PreferredCore, String) -> Unit
+    onConfirm: suspend (String, String, String) -> Result<Unit>
 ) {
     val c = LocalConduitColors.current
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var url by remember { mutableStateOf(initial?.url ?: "") }
-    var preferredCore by remember { mutableStateOf(initial?.preferredCore ?: defaultCore) }
     var userAgent by remember { mutableStateOf(initial?.userAgent ?: "") }
     var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
@@ -712,18 +748,6 @@ private fun SubscriptionEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("优先内核", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
-                    ConduitSegmentedControl(
-                        items = PreferredCore.entries,
-                        selected = preferredCore,
-                        labelOf = {
-                            if (it == PreferredCore.SING_BOX) "sing-box（默认）" else "Xray"
-                        },
-                        onSelect = { preferredCore = it }
-                    )
-                    Text("不兼容 Xray 的协议将自动回落到 sing-box。", fontSize = 11.sp, color = c.fgFaint)
-                }
                 OutlinedTextField(
                     value = userAgent,
                     onValueChange = { userAgent = it },
@@ -731,15 +755,23 @@ private fun SubscriptionEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                error?.let { Text(it, fontSize = 12.sp, color = c.err) }
             }
         },
         confirmButton = {
             Button(
                 enabled = !loading && name.isNotBlank() && url.isNotBlank(),
                 onClick = {
+                    if (!url.trim().matches(Regex("(?i)https?://\\S+"))) {
+                        error = "订阅地址必须以 http:// 或 https:// 开头"
+                        return@Button
+                    }
                     loading = true
-                    onConfirm(name, url, preferredCore, userAgent)
+                    error = null
+                    scope.launch {
+                        onConfirm(name, url, userAgent).onFailure { error = "添加失败：${it.message}" }
+                        loading = false
+                    }
                 }
             ) {
                 Text(if (loading) "处理中..." else if (initial == null) "添加并更新" else "保存修改")

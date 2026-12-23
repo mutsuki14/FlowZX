@@ -7,14 +7,18 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.LogEntry
-import com.flowzx.android.model.PreferredCore
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.RoutingRule
 import com.flowzx.android.model.ServerNode
+import com.flowzx.android.model.SubProxyPolicy
 import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.model.SubscriptionUserInfo
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.model.TrafficStats
+import com.flowzx.android.vpn.DelayProbe
+import com.flowzx.android.vpn.OutboundBuilder
+import com.flowzx.android.vpn.RuleValidator
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -34,7 +39,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.Proxy
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,15 +84,30 @@ class FlowzxRepository(private val context: Context) {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
+    // 必须声明在 init 之前：init 启动的协程会用到它
+    private val loaded = CompletableDeferred<Unit>()
+
     init {
-        appendLog("INFO", "FlowZX Android initialized (sing-box + Xray dual-core ready)")
-        scope.launch { loadPersisted() }
+        appendLog("INFO", "FlowZX Android initialized (Xray core)")
+        scope.launch {
+            try {
+                loadPersisted()
+            } catch (e: Exception) {
+                appendLog("ERROR", "读取本地数据失败：${e.message}")
+            } finally {
+                loaded.complete(Unit)
+            }
+            SubscriptionUpdateWorker.schedule(context, _settings.value.autoUpdateHours)
+        }
     }
+
+    /** 本地数据读完前，节点 / 设置都还是默认值；后台入口（开机自启、磁贴、定时更新）必须先等它。 */
+    suspend fun awaitLoaded() = loaded.await()
 
     private suspend fun loadPersisted() {
         val prefs = context.dataStore.data.first()
         prefs[KEY_SERVERS]?.let { raw ->
-            runCatching { _servers.value = json.decodeFromString(raw) }
+            runCatching { _servers.value = json.decodeFromString<List<ServerNode>>(raw).map(::withOrigin) }
         }
         prefs[KEY_SUBS]?.let { raw ->
             runCatching { _subscriptions.value = json.decodeFromString(raw) }
@@ -101,8 +121,16 @@ class FlowzxRepository(private val context: Context) {
         _selectedServerId.value = prefs[KEY_SELECTED_ID] ?: _servers.value.firstOrNull()?.id
     }
 
+    /** 旧版本没有记录订阅原名：从链接补出，并据此识别用户重命名过的节点。 */
+    private fun withOrigin(n: ServerNode): ServerNode {
+        if (n.originName.isNotEmpty()) return n
+        val origin = ProtocolParser.parseUri(n.rawUri)?.name ?: return n
+        return n.copy(originName = origin, customName = n.name != origin)
+    }
+
     private fun persist() {
         scope.launch {
+            loaded.await()
             context.dataStore.edit { prefs ->
                 prefs[KEY_SERVERS] = json.encodeToString(_servers.value)
                 prefs[KEY_SUBS] = json.encodeToString(_subscriptions.value)
@@ -117,7 +145,7 @@ class FlowzxRepository(private val context: Context) {
         _selectedServerId.value = serverId
         val node = _servers.value.find { it.id == serverId }
         if (node != null) {
-            appendLog("INFO", "Selected node: ${node.name} [${node.effectiveCore().label}]")
+            appendLog("INFO", "Selected node: ${node.name}")
         }
         persist()
     }
@@ -134,11 +162,19 @@ class FlowzxRepository(private val context: Context) {
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        _settings.value = transform(_settings.value)
+        val before = _settings.value
+        _settings.update(transform)
         persist()
+        if (_settings.value.autoUpdateHours != before.autoUpdateHours) {
+            SubscriptionUpdateWorker.schedule(context, _settings.value.autoUpdateHours)
+        }
     }
 
-    fun setConnectionState(state: ConnectionState) {
+    private val _connectionError = MutableStateFlow<String?>(null)
+    val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
+
+    fun setConnectionState(state: ConnectionState, error: String? = null) {
+        _connectionError.value = error
         _connectionState.value = state
     }
 
@@ -153,7 +189,7 @@ class FlowzxRepository(private val context: Context) {
             level = level,
             message = message
         )
-        _logs.value = (_logs.value + entry).takeLast(300)
+        _logs.update { (it + entry).takeLast(300) }
     }
 
     fun clearLogs() {
@@ -163,14 +199,12 @@ class FlowzxRepository(private val context: Context) {
     suspend fun addSubscription(
         name: String,
         url: String,
-        preferredCore: PreferredCore,
         userAgent: String
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val sub = SubscriptionItem(
                 name = name.trim(),
                 url = url.trim(),
-                preferredCore = preferredCore,
                 userAgent = userAgent.trim()
             )
             val (nodes, userInfo) = fetchSubscriptionNodes(sub)
@@ -179,14 +213,14 @@ class FlowzxRepository(private val context: Context) {
                 lastUpdated = System.currentTimeMillis(),
                 userInfo = userInfo
             )
-            _subscriptions.value = _subscriptions.value + savedSub
-            _servers.value = _servers.value + nodes
+            _subscriptions.update { it + savedSub }
+            _servers.update { it + nodes }
             if (_selectedServerId.value == null && nodes.isNotEmpty()) {
                 _selectedServerId.value = nodes.first().id
             }
             appendLog(
                 "INFO",
-                "Subscription '${savedSub.name}' added: ${nodes.size} nodes (preferred=${preferredCore.label})"
+                "Subscription '${savedSub.name}' added: ${nodes.size} nodes"
             )
             persist()
             nodes.size
@@ -197,8 +231,11 @@ class FlowzxRepository(private val context: Context) {
         runCatching {
             val sub = _subscriptions.value.find { it.id == subId } ?: error("Subscription not found")
             val (nodes, userInfo) = fetchSubscriptionNodes(sub)
-            val others = _servers.value.filterNot { it.subscriptionId == subId }
-            _servers.value = others + nodes
+            if (_subscriptions.value.none { it.id == subId }) error("订阅已删除")
+            _servers.update { current ->
+                val (old, others) = current.partition { it.subscriptionId == subId }
+                others + NodeReconciler.reconcile(old, nodes)
+            }
             _subscriptions.value = _subscriptions.value.map {
                 if (it.id == subId) it.copy(
                     nodeCount = nodes.size,
@@ -212,43 +249,27 @@ class FlowzxRepository(private val context: Context) {
             appendLog("INFO", "Refreshed '${sub.name}': ${nodes.size} nodes")
             persist()
             nodes.size
-        }
+        }.onFailure { appendLog("WARN", "订阅更新失败，已保留原有节点：${it.message}") }
     }
 
-    suspend fun refreshAllSubscriptions(): Int = withContext(Dispatchers.IO) {
-        var total = 0
-        for (sub in _subscriptions.value) {
-            refreshSubscription(sub.id).onSuccess { total += it }
-        }
-        total
-    }
+    /** 逐个刷新，返回失败的订阅名称。 */
+    suspend fun refreshAllSubscriptions(): List<String> =
+        _subscriptions.value.filter { refreshSubscription(it.id).isFailure }.map { it.name }
 
     fun updateSubscription(
         subId: String,
         name: String,
         url: String,
-        preferredCore: PreferredCore,
         userAgent: String
     ) {
-        val prev = _subscriptions.value.find { it.id == subId } ?: return
         _subscriptions.value = _subscriptions.value.map {
             if (it.id == subId) it.copy(
                 name = name.trim(),
                 url = url.trim(),
-                preferredCore = preferredCore,
                 userAgent = userAgent.trim()
             ) else it
         }
-        if (prev.preferredCore != preferredCore) {
-            val wantXray = preferredCore == PreferredCore.XRAY
-            _servers.value = _servers.value.map { node ->
-                if (node.subscriptionId != subId) node
-                else if (wantXray && node.canUseXrayCore()) node.copy(useXrayCore = true)
-                else if (!wantXray) node.copy(useXrayCore = false)
-                else node
-            }
-        }
-        appendLog("INFO", "Updated subscription '$name' (preferred=${preferredCore.label})")
+        appendLog("INFO", "Updated subscription '$name'")
         persist()
     }
 
@@ -283,16 +304,7 @@ class FlowzxRepository(private val context: Context) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
         _servers.value = _servers.value.map {
-            if (it.id == serverId) it.copy(name = trimmed) else it
-        }
-        persist()
-    }
-
-    fun toggleServerCore(serverId: String) {
-        _servers.value = _servers.value.map { node ->
-            if (node.id == serverId && node.canUseXrayCore()) {
-                node.copy(useXrayCore = !node.useXrayCore)
-            } else node
+            if (it.id == serverId) it.copy(name = trimmed, customName = true) else it
         }
         persist()
     }
@@ -307,7 +319,8 @@ class FlowzxRepository(private val context: Context) {
 
     fun clearUnreachableServers(): Int {
         val before = _servers.value.size
-        _servers.value = _servers.value.filter { it.latencyMs != null && it.latencyMs > 0 }
+        // 只清理明确测速失败的节点；没测过的保留
+        _servers.update { list -> list.filter { it.latencyMs != ServerNode.LATENCY_FAILED } }
         val removed = before - _servers.value.size
         if (removed > 0) {
             if (_servers.value.none { it.id == _selectedServerId.value }) {
@@ -325,13 +338,6 @@ class FlowzxRepository(private val context: Context) {
             _selectedServerId.value = _servers.value.firstOrNull()?.id
         }
         persist()
-    }
-
-    suspend fun loadSettingsBlocking(): AppSettings {
-        val prefs = context.dataStore.data.first()
-        return prefs[KEY_SETTINGS]?.let { raw ->
-            runCatching { json.decodeFromString<AppSettings>(raw) }.getOrNull()
-        } ?: _settings.value
     }
 
     fun toggleRule(ruleId: String) {
@@ -407,7 +413,7 @@ class FlowzxRepository(private val context: Context) {
                 "domain_suffix" -> q == v || q.endsWith(".$v")
                 "domain_keyword" -> q.contains(v)
                 "domain_regex" -> runCatching { Regex(rule.value, RegexOption.IGNORE_CASE).containsMatchIn(query) }.getOrDefault(false)
-                "ip_cidr" -> q == v.substringBefore("/") || q.startsWith(v.substringBefore("/").substringBeforeLast(".") + ".")
+                "ip_cidr" -> RuleValidator.cidrContains(v, q)
                 "package_name" -> q == v
                 "geosite" -> (v == "cn" && (q.endsWith(".cn") || q.contains("baidu") || q.contains("qq.com") || q.contains("taobao"))) ||
                     (v == "openai" && (q.contains("openai") || q.contains("chatgpt"))) ||
@@ -423,41 +429,37 @@ class FlowzxRepository(private val context: Context) {
 
     suspend fun testSingleLatency(serverId: String) = withContext(Dispatchers.IO) {
         val target = _servers.value.find { it.id == serverId } ?: return@withContext
-        val ms = measureTcpPing(target.address, target.port)
-        _servers.value = _servers.value.map { if (it.id == serverId) it.copy(latencyMs = ms) else it }
+        val ms = measure(target) ?: return@withContext
+        _servers.update { list -> list.map { if (it.id == serverId) it.copy(latencyMs = ms) else it } }
         persist()
     }
 
     suspend fun testAllLatencies(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) =
         withContext(Dispatchers.IO) {
             val list = _servers.value
-            val total = list.size
-            if (total == 0) return@withContext
-            appendLog("INFO", "Testing TCP latency concurrently for $total nodes...")
-            val sem = Semaphore(12)
+            if (list.isEmpty()) return@withContext
+            appendLog("INFO", "Testing URL latency for ${list.size} nodes...")
+            val sem = Semaphore(8)
             val doneCount = AtomicInteger(0)
-            val updated = coroutineScope {
+            val results = coroutineScope {
                 list.map { node ->
                     async {
-                        val ms = sem.withPermit { measureTcpPing(node.address, node.port) }
-                        onProgress(doneCount.incrementAndGet(), total)
-                        node.copy(latencyMs = ms)
+                        val ms = sem.withPermit { measure(node) }
+                        onProgress(doneCount.incrementAndGet(), list.size)
+                        node.id to ms
                     }
                 }.awaitAll()
-            }
-            _servers.value = updated
+            }.toMap()
+            // 按 ID 合并：测速期间节点可能已被刷新、重命名或删除
+            _servers.update { current -> current.map { n -> results[n.id]?.let { n.copy(latencyMs = it) } ?: n } }
             persist()
-            appendLog("INFO", "Latency test finished ($total nodes)")
+            appendLog("INFO", "Latency test finished (${list.size} nodes)")
         }
 
-    private fun measureTcpPing(host: String, port: Int): Int? {
-        return runCatching {
-            val start = System.currentTimeMillis()
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 2500)
-            }
-            (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-        }.getOrNull()
+    /** 经节点访问测速 URL 的耗时；失败为 LATENCY_FAILED；内核不支持的节点返回 null（不参与测速）。 */
+    private fun measure(node: ServerNode): Int? {
+        if (OutboundBuilder.problem(node) != null) return null
+        return DelayProbe.measure(context, node, _settings.value.speedTestUrl) ?: ServerNode.LATENCY_FAILED
     }
 
     private fun parseUserInfoHeader(header: String?): SubscriptionUserInfo? {
@@ -479,9 +481,26 @@ class FlowzxRepository(private val context: Context) {
     }
 
     private fun fetchSubscriptionNodes(sub: SubscriptionItem): Pair<List<ServerNode>, SubscriptionUserInfo?> {
-        val ua = sub.userAgent.ifBlank { _settings.value.defaultUserAgent.ifBlank { "FlowZX-Android/4.8.0" } }
-        val conn = (URL(sub.url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+        val settings = _settings.value
+        val connected = _connectionState.value == ConnectionState.CONNECTED
+        // 本应用自身不进 VPN，经代理时走本地混合端口
+        val viaVpn = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", settings.mixedPort))
+        return when (settings.subProxyPolicy) {
+            SubProxyPolicy.DIRECT -> download(sub, Proxy.NO_PROXY)
+            SubProxyPolicy.PROXY ->
+                if (connected) download(sub, viaVpn) else error("订阅设置为经代理更新，请先连接 VPN")
+            SubProxyPolicy.FOLLOW -> try {
+                download(sub, Proxy.NO_PROXY)
+            } catch (e: Exception) {
+                if (!connected) throw e
+                download(sub, viaVpn)
+            }
+        }
+    }
+
+    private fun download(sub: SubscriptionItem, proxy: Proxy): Pair<List<ServerNode>, SubscriptionUserInfo?> {
+        val ua = sub.userAgent.ifBlank { _settings.value.defaultUserAgent.ifBlank { "FlowZX-Android" } }
+        val conn = (URL(sub.url).openConnection(proxy) as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("User-Agent", ua)
@@ -491,7 +510,8 @@ class FlowzxRepository(private val context: Context) {
             if (code !in 200..299) error("HTTP $code")
             val userInfo = parseUserInfoHeader(conn.getHeaderField("Subscription-UserInfo"))
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val nodes = ProtocolParser.parseSubscriptionPayload(body, sub.id, sub.preferredCore)
+            val nodes = ProtocolParser.parseSubscriptionPayload(body, sub.id)
+            if (nodes.isEmpty()) error("订阅内容中没有可识别的节点")
             nodes to userInfo
         } finally {
             conn.disconnect()

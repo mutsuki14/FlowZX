@@ -63,10 +63,10 @@ import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.ReleaseUpdateInfo
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.LogLevel
-import com.flowzx.android.model.PreferredCore
+import com.flowzx.android.model.PerAppMode
 import com.flowzx.android.model.SubProxyPolicy
 import com.flowzx.android.model.ThemeMode
-import com.flowzx.android.model.TunStack
+import com.flowzx.android.ui.components.AppPickerDialog
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
@@ -91,6 +91,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by repository.settings.collectAsState()
+    var showAppPicker by remember { mutableStateOf(false) }
     var editPrompt by remember { mutableStateOf<TextEditPrompt?>(null) }
 
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -196,17 +197,6 @@ fun SettingsScreen(repository: FlowzxRepository) {
         ConduitCard {
             SectionTitle("TUN 与网络", Icons.Rounded.Router)
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("TUN 协议栈", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                ConduitSegmentedControl(
-                    items = TunStack.entries,
-                    selected = settings.tunStack,
-                    labelOf = { it.label },
-                    onSelect = { stack -> repository.updateSettings { it.copy(tunStack = stack) } }
-                )
-            }
-            HorizontalDivider(color = c.hair)
-
             SettingValueRow(
                 title = "TUN MTU",
                 subtitle = "虚拟网卡最大传输单元（默认 9000，兼容性问题可改 1500）",
@@ -271,12 +261,27 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
             SettingToggleRow(
                 title = "分应用代理 (Per-App VPN)",
-                subtitle = "仅代理或绕过指定 Android 应用",
+                subtitle = "仅代理或绕过指定应用，重新连接后生效",
                 checked = settings.perAppProxyEnabled,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(perAppProxyEnabled = enabled) }
                 }
             )
+            if (settings.perAppProxyEnabled) {
+                ConduitSegmentedControl(
+                    items = PerAppMode.entries,
+                    selected = settings.perAppMode,
+                    labelOf = { it.label },
+                    onSelect = { m -> repository.updateSettings { it.copy(perAppMode = m) } }
+                )
+                SettingValueRow(
+                    title = "选择应用",
+                    subtitle = if (settings.perAppMode == PerAppMode.ONLY && settings.perAppPackages.isEmpty())
+                        "尚未选择应用，当前无法连接" else "点按修改",
+                    value = "已选 ${settings.perAppPackages.size} 个",
+                    onClick = { showAppPicker = true }
+                )
+            }
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
@@ -349,6 +354,10 @@ fun SettingsScreen(repository: FlowzxRepository) {
                             "Cloudflare" to "https://cp.cloudflare.com/generate_204",
                             "Apple" to "https://captive.apple.com/hotspot-detect.html"
                         ),
+                        validate = { v ->
+                            if (v.trim().matches(Regex("(?i)https?://[^\\s/]+\\S*"))) null
+                            else "请输入 http:// 或 https:// 开头的完整地址"
+                        },
                         onSave = { v ->
                             if (v.isNotBlank()) repository.updateSettings { it.copy(speedTestUrl = v.trim()) }
                         }
@@ -371,17 +380,6 @@ fun SettingsScreen(repository: FlowzxRepository) {
         // 5. 内核与日志
         ConduitCard {
             SectionTitle("内核与日志", Icons.Rounded.Memory)
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("新建订阅默认优先内核", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                ConduitSegmentedControl(
-                    items = PreferredCore.entries,
-                    selected = settings.defaultPreferredCore,
-                    labelOf = { it.label },
-                    onSelect = { core -> repository.updateSettings { it.copy(defaultPreferredCore = core) } }
-                )
-            }
-            HorizontalDivider(color = c.hair)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("日志级别", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
@@ -409,7 +407,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("内核架构", fontSize = 13.sp, color = c.fgDim)
-                Text("sing-box + Xray", fontSize = 13.sp, color = c.flowHi, fontWeight = FontWeight.Medium)
+                Text("Xray", fontSize = 13.sp, color = c.flowHi, fontWeight = FontWeight.Medium)
             }
             updateStatusMsg?.let { msg ->
                 Text(msg, fontSize = 12.sp, color = c.ok)
@@ -538,6 +536,18 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         onClick = { updateInfo = null }
                     ) { Text("稍后") }
                 }
+            }
+        )
+    }
+
+    if (showAppPicker) {
+        AppPickerDialog(
+            title = settings.perAppMode.label,
+            selected = settings.perAppPackages,
+            onDismiss = { showAppPicker = false },
+            onConfirm = { picked ->
+                repository.updateSettings { it.copy(perAppPackages = picked) }
+                showAppPicker = false
             }
         )
     }
