@@ -71,13 +71,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.data.RegionDetector
+import com.flowzx.android.data.ShareUri
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
+import com.flowzx.android.ui.components.ConfirmDialog
 import com.flowzx.android.ui.components.SignalBars
-import com.flowzx.android.ui.components.detectRegionBadge
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
 import com.flowzx.android.vpn.OutboundBuilder
@@ -87,7 +89,7 @@ private class IndexedNode(val node: ServerNode) {
     val name = node.name.lowercase()
     val protocol = node.protocol.lowercase()
     val address = node.address.lowercase()
-    val region = detectRegionBadge(node.name)
+    val region = RegionDetector.badge(node.name)
 }
 
 private enum class NodeSortMode(val label: String) {
@@ -126,6 +128,28 @@ fun ServersScreen(repository: FlowzxRepository) {
     var isRefreshingSub by remember { mutableStateOf(false) }
     var subError by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+
+    var confirmDeleteSub by remember { mutableStateOf<SubscriptionItem?>(null) }
+
+    val testAll: (after: () -> Unit) -> Unit = { after ->
+        if (!isTesting && servers.isNotEmpty()) {
+            isTesting = true
+            pingDone = 0
+            pingTotal = servers.size
+            scope.launch {
+                repository.testAllLatencies { done, total ->
+                    pingDone = done
+                    pingTotal = total
+                }
+                isTesting = false
+                after()
+            }
+        }
+    }
+    val pickFastest = {
+        val node = repository.selectFastestServer()
+        repository.notify(if (node != null) "已选择 ${node.name}（${node.latencyMs}ms）" else "没有测速成功的节点")
+    }
 
     val groupFiltered = remember(servers, selectedGroup) {
         when (selectedGroup) {
@@ -192,6 +216,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 val failed = repository.refreshAllSubscriptions()
                                 subError = if (failed.isEmpty()) null
                                 else "更新失败，已保留原有节点：${failed.joinToString("、")}（原因见日志）"
+                                if (failed.isEmpty()) repository.notify("订阅已全部更新")
                                 isRefreshingSub = false
                             }
                         }
@@ -202,17 +227,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                 }
                 IconButton(
                     onClick = {
-                        if (!isTesting && servers.isNotEmpty()) {
-                            isTesting = true
-                            pingDone = 0
-                            pingTotal = servers.size
-                            scope.launch {
-                                repository.testAllLatencies { done, total ->
-                                    pingDone = done
-                                    pingTotal = total
-                                }
-                                isTesting = false
-                            }
+                        testAll {
+                            val ok = repository.servers.value.count { (it.latencyMs ?: 0) > 0 }
+                            repository.notify("测速完成：$ok 个可用")
                         }
                     },
                     modifier = Modifier.size(34.dp)
@@ -222,7 +239,14 @@ fun ServersScreen(repository: FlowzxRepository) {
                 IconButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        repository.selectFastestServer()
+                        when {
+                            servers.isEmpty() -> repository.notify("还没有节点，请先添加订阅或导入链接")
+                            servers.any { (it.latencyMs ?: 0) > 0 } -> pickFastest()
+                            else -> {
+                                repository.notify("正在测速，完成后自动选择最快节点")
+                                testAll { pickFastest() }
+                            }
+                        }
                     },
                     modifier = Modifier.size(34.dp)
                 ) {
@@ -314,6 +338,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 scope.launch {
                                     subError = repository.refreshSubscription(activeSub.id).exceptionOrNull()
                                         ?.let { "「${activeSub.name}」更新失败，已保留原有节点：${it.message}" }
+                                    if (subError == null) repository.notify("「${activeSub.name}」已更新")
                                     isRefreshingSub = false
                                 }
                             }
@@ -322,8 +347,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                             Icon(Icons.Rounded.Edit, "编辑订阅", tint = c.fgDim, modifier = Modifier.size(18.dp))
                         }
                         IconButton(onClick = {
-                            repository.deleteSubscription(activeSub.id)
-                            selectedGroup = "ALL"
+                            confirmDeleteSub = activeSub
                         }) { Icon(Icons.Rounded.DeleteOutline, "删除订阅", tint = c.err, modifier = Modifier.size(18.dp)) }
                     }
                 }
@@ -475,6 +499,20 @@ fun ServersScreen(repository: FlowzxRepository) {
         )
     }
 
+    confirmDeleteSub?.let { sub ->
+        ConfirmDialog(
+            title = "删除订阅",
+            text = "将删除「${sub.name}」及其 ${servers.count { it.subscriptionId == sub.id }} 个节点，此操作不能撤销。",
+            confirmLabel = "删除",
+            onDismiss = { confirmDeleteSub = null },
+            onConfirm = {
+                repository.deleteSubscription(sub.id)
+                selectedGroup = "ALL"
+                confirmDeleteSub = null
+            }
+        )
+    }
+
     // Clear Failed Nodes Confirmation
     if (confirmClear) {
         val failed = servers.count { it.latencyMs == ServerNode.LATENCY_FAILED }
@@ -510,6 +548,7 @@ fun ServersScreen(repository: FlowzxRepository) {
         var uriText by remember {
             mutableStateOf(if (clipText.contains("://")) clipText else "")
         }
+        var importError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showImportUriDialog = false },
             title = { Text("批量导入分享链接", fontWeight = FontWeight.Bold) },
@@ -518,7 +557,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                     Text("支持多行粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic://", fontSize = 11.sp, color = c.fgFaint)
                     OutlinedTextField(
                         value = uriText,
-                        onValueChange = { uriText = it },
+                        onValueChange = { uriText = it; importError = null },
+                        isError = importError != null,
+                        supportingText = importError?.let { { Text(it) } },
                         label = { Text("分享链接（每行一条）") },
                         singleLine = false,
                         maxLines = 6,
@@ -528,9 +569,12 @@ fun ServersScreen(repository: FlowzxRepository) {
             },
             confirmButton = {
                 Button(onClick = {
-                    if (uriText.isNotBlank()) {
-                        repository.importBatchUris(uriText)
+                    val count = repository.importBatchUris(uriText)
+                    if (count > 0) {
                         showImportUriDialog = false
+                        repository.notify("已导入 $count 个节点")
+                    } else {
+                        importError = if (ShareUri.isHttpUrl(uriText)) "这是订阅地址，请用「+ 订阅」添加" else "没有识别到节点链接，请检查内容"
                     }
                 }) { Text("导入") }
             },
@@ -688,7 +732,7 @@ private fun NodeCardItem(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        detectRegionBadge(node.name)?.let { region ->
+                        RegionDetector.badge(node.name)?.let { region ->
                             ConduitPill(region, c.surface3, c.fg)
                         }
                         if (!compact) {
@@ -762,7 +806,7 @@ private fun SubscriptionEditorDialog(
             Button(
                 enabled = !loading && name.isNotBlank() && url.isNotBlank(),
                 onClick = {
-                    if (!url.trim().matches(Regex("(?i)https?://\\S+"))) {
+                    if (!ShareUri.isHttpUrl(url)) {
                         error = "订阅地址必须以 http:// 或 https:// 开头"
                         return@Button
                     }

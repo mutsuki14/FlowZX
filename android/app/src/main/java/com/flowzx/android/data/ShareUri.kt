@@ -14,6 +14,11 @@ class ShareUri private constructor(
     operator fun get(key: String): String = params[key].orEmpty()
 
     companion object {
+        private val HTTP_URL = Regex("""https?://[^\s/]+\S*""", RegexOption.IGNORE_CASE)
+
+        /** 订阅地址、测速地址的输入校验。 */
+        fun isHttpUrl(text: String): Boolean = HTTP_URL.matches(text.trim())
+
         fun parse(raw: String): ShareUri? {
             val body = raw.trim().substringAfter("://", "")
             if (body.isEmpty()) return null

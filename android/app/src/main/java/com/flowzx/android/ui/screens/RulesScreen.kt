@@ -386,7 +386,8 @@ fun RulesScreen(repository: FlowzxRepository) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    repository.addPresetRules(preset.rules)
+                                    val added = repository.addPresetRules(preset.rules)
+                                    repository.notify(if (added > 0) "已添加 $added 条规则" else "这些规则已经存在")
                                     showPresetsDialog = false
                                 },
                             shape = RoundedCornerShape(8.dp),

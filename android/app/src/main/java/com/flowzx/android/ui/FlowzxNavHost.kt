@@ -15,9 +15,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,6 +39,7 @@ import com.flowzx.android.ui.screens.RulesScreen
 import com.flowzx.android.ui.screens.ServersScreen
 import com.flowzx.android.ui.screens.SettingsScreen
 import com.flowzx.android.ui.theme.LocalConduitColors
+import kotlinx.coroutines.flow.collectLatest
 
 private enum class FlowzxTab(val route: String, val label: String, val icon: ImageVector) {
     HOME("home", "首页", Icons.Rounded.Home),
@@ -52,8 +59,20 @@ fun FlowzxNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(repository) {
+        repository.notices.collectLatest { n -> // 新消息直接替换旧消息，不排队
+            val result = snackbar.showSnackbar(
+                n.message, n.actionLabel, withDismissAction = false,
+                duration = if (n.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) n.action()
+        }
+    }
+
     Scaffold(
         containerColor = c.bg,
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             Column {
                 HorizontalDivider(color = c.hair)

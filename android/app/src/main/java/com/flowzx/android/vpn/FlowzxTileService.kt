@@ -9,19 +9,41 @@ import android.service.quicksettings.TileService
 import com.flowzx.android.FlowzxApp
 import com.flowzx.android.MainActivity
 import com.flowzx.android.model.ConnectionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 class FlowzxTileService : TileService() {
 
+    private val repo get() = (application as FlowzxApp).repository
+    private var scope: CoroutineScope? = null
+
+    /** 面板展开期间持续跟随连接状态，而不是只在展开瞬间读一次。 */
     override fun onStartListening() {
         super.onStartListening()
-        syncTile()
+        scope?.cancel()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
+            s.launch {
+                combine(repo.connectionState, repo.activeNodeName, repo.selectedServerId, repo.servers) { state, active, id, servers ->
+                    state to (active ?: servers.find { it.id == id }?.name)
+                }.collect { (state, node) -> syncTile(state, node) }
+            }
+        }
+    }
+
+    override fun onStopListening() {
+        scope?.cancel()
+        scope = null
+        super.onStopListening()
     }
 
     override fun onClick() {
         super.onClick()
-        val repo = (application as FlowzxApp).repository
-        val isConnected = repo.connectionState.value == ConnectionState.CONNECTED
-        if (isConnected) {
+        val state = repo.connectionState.value
+        if (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING) {
             startService(Intent(this, FlowzxVpnService::class.java).apply {
                 action = FlowzxVpnService.ACTION_STOP
             })
@@ -35,7 +57,6 @@ class FlowzxTileService : TileService() {
                 openApp()
             }
         }
-        syncTile()
     }
 
     private fun openApp() {
@@ -56,12 +77,21 @@ class FlowzxTileService : TileService() {
         }
     }
 
-    private fun syncTile() {
+    private fun syncTile(state: ConnectionState, node: String?) {
         val tile = qsTile ?: return
-        val repo = (application as FlowzxApp).repository
-        val connected = repo.connectionState.value == ConnectionState.CONNECTED
-        tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = when (state) {
+            ConnectionState.CONNECTED, ConnectionState.CONNECTING -> Tile.STATE_ACTIVE
+            else -> Tile.STATE_INACTIVE
+        }
         tile.label = "FlowZX"
+        val subtitle = when (state) {
+            ConnectionState.CONNECTED -> node ?: "已连接"
+            ConnectionState.CONNECTING -> "正在连接..."
+            ConnectionState.ERROR -> "连接失败"
+            ConnectionState.DISCONNECTED -> node ?: "未连接"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = subtitle
+        tile.contentDescription = "FlowZX $subtitle"
         tile.updateTile()
     }
 }

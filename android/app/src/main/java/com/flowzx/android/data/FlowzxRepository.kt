@@ -15,28 +15,10 @@ import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.model.SubscriptionUserInfo
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.model.TrafficStats
+import com.flowzx.android.model.UiNotice
 import com.flowzx.android.vpn.DelayProbe
 import com.flowzx.android.vpn.OutboundBuilder
 import com.flowzx.android.vpn.RuleValidator
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -44,7 +26,29 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore by preferencesDataStore(name = "flowzx_store")
 
@@ -141,13 +145,32 @@ class FlowzxRepository(private val context: Context) {
         }
     }
 
-    fun selectServer(serverId: String) {
-        _selectedServerId.value = serverId
-        val node = _servers.value.find { it.id == serverId }
-        if (node != null) {
-            appendLog("INFO", "Selected node: ${node.name}")
+    private val _notices = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
+    /** 一次性的操作反馈，由界面以 Snackbar 展示。 */
+    val notices: SharedFlow<UiNotice> = _notices.asSharedFlow()
+
+    fun notify(message: String, actionLabel: String? = null, action: () -> Unit = {}) {
+        _notices.tryEmit(UiNotice(message, actionLabel, action))
+    }
+
+    /** 不支持的节点不允许选中，避免界面显示的节点与实际使用的不一致。 */
+    fun selectServer(serverId: String): Boolean {
+        val node = _servers.value.find { it.id == serverId } ?: return false
+        OutboundBuilder.problem(node)?.let {
+            notify("无法使用 ${node.name}：$it")
+            return false
         }
+        _selectedServerId.value = serverId
+        appendLog("INFO", "Selected node: ${node.name}")
         persist()
+        return true
+    }
+
+    /** 选中的节点已不存在时改选第一个可用节点。 */
+    private fun ensureSelection() {
+        val list = _servers.value
+        if (list.any { it.id == _selectedServerId.value }) return
+        _selectedServerId.value = (list.firstOrNull { OutboundBuilder.problem(it) == null } ?: list.firstOrNull())?.id
     }
 
     fun setProxyMode(mode: ProxyMode) {
@@ -176,6 +199,14 @@ class FlowzxRepository(private val context: Context) {
     fun setConnectionState(state: ConnectionState, error: String? = null) {
         _connectionError.value = error
         _connectionState.value = state
+    }
+
+    /** VPN 实际正在使用的节点；未连接为 null。切换失败而沿用旧连接时，它与选中的节点不同。 */
+    private val _activeNodeName = MutableStateFlow<String?>(null)
+    val activeNodeName: StateFlow<String?> = _activeNodeName.asStateFlow()
+
+    fun setActiveNodeName(name: String?) {
+        _activeNodeName.value = name
     }
 
     fun updateTraffic(stats: TrafficStats) {
@@ -215,9 +246,7 @@ class FlowzxRepository(private val context: Context) {
             )
             _subscriptions.update { it + savedSub }
             _servers.update { it + nodes }
-            if (_selectedServerId.value == null && nodes.isNotEmpty()) {
-                _selectedServerId.value = nodes.first().id
-            }
+            ensureSelection()
             appendLog(
                 "INFO",
                 "Subscription '${savedSub.name}' added: ${nodes.size} nodes"
@@ -243,9 +272,7 @@ class FlowzxRepository(private val context: Context) {
                     userInfo = userInfo ?: it.userInfo
                 ) else it
             }
-            if (_servers.value.none { it.id == _selectedServerId.value }) {
-                _selectedServerId.value = _servers.value.firstOrNull()?.id
-            }
+            ensureSelection()
             appendLog("INFO", "Refreshed '${sub.name}': ${nodes.size} nodes")
             persist()
             nodes.size
@@ -276,9 +303,7 @@ class FlowzxRepository(private val context: Context) {
     fun deleteSubscription(subId: String) {
         _subscriptions.value = _subscriptions.value.filterNot { it.id == subId }
         _servers.value = _servers.value.filterNot { it.subscriptionId == subId }
-        if (_servers.value.none { it.id == _selectedServerId.value }) {
-            _selectedServerId.value = _servers.value.firstOrNull()?.id
-        }
+        ensureSelection()
         appendLog("INFO", "Deleted subscription $subId")
         persist()
     }
@@ -287,7 +312,7 @@ class FlowzxRepository(private val context: Context) {
         val nodes = ProtocolParser.parseBatchUris(text)
         if (nodes.isEmpty()) return 0
         _servers.value = _servers.value + nodes
-        if (_selectedServerId.value == null) _selectedServerId.value = nodes.first().id
+        ensureSelection()
         appendLog("INFO", "Imported ${nodes.size} nodes from share URIs")
         persist()
         return nodes.size
@@ -311,7 +336,7 @@ class FlowzxRepository(private val context: Context) {
 
     fun selectFastestServer(): ServerNode? {
         val fastest = _servers.value
-            .filter { it.latencyMs != null && it.latencyMs > 0 }
+            .filter { it.latencyMs != null && it.latencyMs > 0 && OutboundBuilder.problem(it) == null }
             .minByOrNull { it.latencyMs!! } ?: return null
         selectServer(fastest.id)
         return fastest
@@ -323,9 +348,7 @@ class FlowzxRepository(private val context: Context) {
         _servers.update { list -> list.filter { it.latencyMs != ServerNode.LATENCY_FAILED } }
         val removed = before - _servers.value.size
         if (removed > 0) {
-            if (_servers.value.none { it.id == _selectedServerId.value }) {
-                _selectedServerId.value = _servers.value.firstOrNull()?.id
-            }
+            ensureSelection()
             appendLog("INFO", "Cleared $removed unreachable nodes")
             persist()
         }
@@ -333,11 +356,21 @@ class FlowzxRepository(private val context: Context) {
     }
 
     fun deleteServer(serverId: String) {
-        _servers.value = _servers.value.filterNot { it.id == serverId }
-        if (_selectedServerId.value == serverId) {
-            _selectedServerId.value = _servers.value.firstOrNull()?.id
-        }
+        val index = _servers.value.indexOfFirst { it.id == serverId }
+        if (index < 0) return
+        val node = _servers.value[index]
+        val wasSelected = _selectedServerId.value == serverId
+        _servers.update { list -> list.filterNot { it.id == serverId } }
+        ensureSelection()
         persist()
+        notify("已删除节点 ${node.name}", "撤销") {
+            _servers.update { list ->
+                if (list.any { it.id == serverId }) list
+                else list.toMutableList().apply { add(index.coerceAtMost(size), node) }
+            }
+            if (wasSelected) _selectedServerId.value = serverId
+            persist()
+        }
     }
 
     fun toggleRule(ruleId: String) {
@@ -371,8 +404,18 @@ class FlowzxRepository(private val context: Context) {
     }
 
     fun deleteRule(ruleId: String) {
-        _rules.value = _rules.value.filterNot { it.id == ruleId }
+        val index = _rules.value.indexOfFirst { it.id == ruleId }
+        if (index < 0) return
+        val rule = _rules.value[index]
+        _rules.update { list -> list.filterNot { it.id == ruleId } }
         persist()
+        notify("已删除规则 ${rule.value}", "撤销") {
+            _rules.update { list ->
+                if (list.any { it.id == ruleId }) list
+                else list.toMutableList().apply { add(index.coerceAtMost(size), rule) }
+            }
+            persist()
+        }
     }
 
     fun moveRule(ruleId: String, delta: Int) {

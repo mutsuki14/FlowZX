@@ -220,24 +220,6 @@ fun <T> ConduitSegmentedControl(
     }
 }
 
-fun detectRegionBadge(name: String): String? {
-    val n = name.uppercase()
-    return when {
-        n.contains("香港") || n.contains("HK") || n.contains("HONG") -> "🇭🇰 HK"
-        n.contains("日本") || n.contains("JP") || n.contains("TOKYO") || n.contains("OSAKA") -> "🇯🇵 JP"
-        n.contains("美国") || n.contains("US") || n.contains("USA") || n.contains("LOS") || n.contains("SAN") -> "🇺🇸 US"
-        n.contains("新加坡") || n.contains("SG") || n.contains("SINGAPORE") -> "🇸🇬 SG"
-        n.contains("台湾") || n.contains("TW") || n.contains("TAIPEI") -> "🇹🇼 TW"
-        n.contains("韩国") || n.contains("KR") || n.contains("SEOUL") -> "🇰🇷 KR"
-        n.contains("德国") || n.contains("DE") || n.contains("FRANKFURT") -> "🇩🇪 DE"
-        n.contains("英国") || n.contains("UK") || n.contains("LONDON") -> "🇬🇧 UK"
-        n.contains("荷兰") || n.contains("NL") || n.contains("AMSTERDAM") -> "🇳🇱 NL"
-        n.contains("加拿大") || n.contains("CA") -> "🇨🇦 CA"
-        n.contains("澳大利亚") || n.contains("AU") || n.contains("SYDNEY") -> "🇦🇺 AU"
-        else -> null
-    }
-}
-
 fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0

@@ -8,14 +8,17 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.flowzx.android.FlowzxApp
 import com.flowzx.android.MainActivity
 import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.TrafficStats
+import com.flowzx.android.ui.components.formatSpeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import libv2ray.CoreCallbackHandler
@@ -51,6 +56,8 @@ class FlowzxVpnService : VpnService() {
     private var coreController: CoreController? = null
     private var statsJob: Job? = null
     private var startJob: Job? = null
+    private var running: Plan? = null
+    private val canMatchApps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -69,11 +76,15 @@ class FlowzxVpnService : VpnService() {
         startJob = scope.launch {
             previous?.cancelAndJoin()
             try {
-                connect(repo)
+                Libv2ray.initCoreEnv(filesDir.absolutePath, "")
+                repo.awaitLoaded()
+                apply(repo, plan(repo))
+                watchChanges(repo)
             } catch (e: CancellationException) {
                 teardown()
                 throw e
             } catch (e: Exception) {
+                if (!isActive) return@launch teardown() // 用户已断开，不再报错
                 val message = e.message ?: e.javaClass.simpleName
                 repo.appendLog("ERROR", "连接失败：$message")
                 stop(ConnectionState.ERROR, message)
@@ -81,32 +92,44 @@ class FlowzxVpnService : VpnService() {
         }
     }
 
-    /** 任何一步失败都抛异常并整体停止，不允许在没有可用节点时以直连方式“连上”。 */
-    private suspend fun connect(repo: FlowzxRepository) {
-        repo.awaitLoaded()
+    /** 一次连接的全部参数；[key] 相同说明对运行中的连接没有影响。 */
+    private class Plan(
+        val config: String,
+        val apps: PerAppPlan,
+        val settings: AppSettings,
+        val label: String,
+        val warnings: List<String>
+    ) {
+        val key = listOf(config, apps.allowed, apps.disallowed, settings.mtu, settings.ipv6Enabled)
+    }
+
+    /** 只计算、不改动现有连接。没有可用节点时抛异常，不允许以直连方式“连上”。 */
+    private fun plan(repo: FlowzxRepository): Plan {
         val settings = repo.settings.value
         val rules = repo.rules.value
+        val direct = settings.proxyMode == ProxyMode.DIRECT
         val node = repo.servers.value.find { it.id == repo.selectedServerId.value }
-        val label = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else node?.name ?: "未选择"
-
-        val geo = GeoAssets.prepare(this)
-        Libv2ray.initCoreEnv(filesDir.absolutePath, "")
-
+        val warnings = ArrayList<String>()
         for ((dns, viaProxy) in listOf(settings.remoteDns to true, settings.directDns to false)) {
-            DnsAddress.error(dns, viaProxy)?.let { repo.appendLog("WARN", "DNS $dns 已回退默认：$it") }
+            DnsAddress.error(dns, viaProxy)?.let { warnings += "DNS $dns 已回退默认：$it" }
         }
-        if (node != null && settings.proxyMode != ProxyMode.DIRECT && OutboundBuilder.ignoresInsecure(node)) {
-            repo.appendLog("WARN", "内核已不支持跳过证书校验，${node.name} 将按正常证书校验连接")
+        if (node != null && !direct && OutboundBuilder.ignoresInsecure(node)) {
+            warnings += "内核已不支持跳过证书校验，${node.name} 将按正常证书校验连接"
         }
-        val canMatchApps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        val configJson = XrayConfigBuilder.build(
-            node, settings, rules, repo.servers.value, geo,
+        val config = XrayConfigBuilder.build(
+            node, settings, rules, repo.servers.value, GeoAssets.prepare(this),
             uidOf = if (canMatchApps) ::uidOf else null,
-            warn = { repo.appendLog("WARN", it) }
+            warn = { warnings += it }
         )
         val apps = PerAppPlan.of(settings, rules, packageName) { uidOf(it) != null }
+        return Plan(config, apps, settings, if (direct) "直连" else node?.name ?: "未选择", warnings)
+    }
 
-        teardown()
+    private suspend fun apply(repo: FlowzxRepository, plan: Plan) {
+        plan.warnings.forEach { repo.appendLog("WARN", it) }
+        val settings = plan.settings
+        // 先停内核、保留旧 TUN：新 TUN 建立前流量停在旧网卡里，不会漏成直连
+        stopCore()
         val builder = Builder()
             .setSession("FlowZX")
             .setMtu(settings.mtu)
@@ -120,12 +143,13 @@ class FlowzxVpnService : VpnService() {
             builder.addRoute("::", 0)
         }
         // 本应用始终不进 VPN（两种名单都保证），否则内核自身的连接会回环
-        apps.allowed.forEach { builder.addAllowedApplication(it) }
-        apps.disallowed.forEach { builder.addDisallowedApplication(it) }
+        plan.apps.allowed.forEach { builder.addAllowedApplication(it) }
+        plan.apps.disallowed.forEach { builder.addDisallowedApplication(it) }
 
         val pfd = builder.establish() ?: error("系统拒绝创建 VPN，请重新授权")
+        runCatching { tunInterface?.close() }
         tunInterface = pfd
-        repo.appendLog("INFO", "Starting ${Libv2ray.checkVersionX()} (node=$label, mode=${settings.proxyMode.label})")
+        repo.appendLog("INFO", "Starting ${Libv2ray.checkVersionX()} (node=${plan.label}, mode=${settings.proxyMode.label})")
 
         val controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
             override fun onEmitStatus(p0: Long, p1: String?): Long {
@@ -138,27 +162,59 @@ class FlowzxVpnService : VpnService() {
         })
         if (canMatchApps) controller.registerProcessFinder(ConnectionOwnerFinder(this))
         coreController = controller
-        controller.startLoop(configJson, pfd.fd)
+        controller.startLoop(plan.config, pfd.fd)
         currentCoroutineContext().ensureActive()
 
+        running = plan
+        repo.setActiveNodeName(plan.label)
         repo.setConnectionState(ConnectionState.CONNECTED)
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, buildNotification("FlowZX 已连接", "当前节点：$label"))
+        updateNotification("FlowZX 已连接", plan.label)
         repo.appendLog("INFO", "Connected! MTU=${settings.mtu}, DNS=${settings.remoteDns}")
-        startStatsPolling(controller, repo)
+        startStatsPolling(controller, repo, plan.label)
+    }
+
+    /** 连接期间节点、模式、规则或设置变化时自动应用；新配置不可用则保留现有连接并说明原因。 */
+    private suspend fun watchChanges(repo: FlowzxRepository) {
+        combine(repo.servers, repo.selectedServerId, repo.rules, repo.settings) { _, _, _, _ -> }
+            .conflate()
+            .collect {
+                delay(600) // 合并连续修改
+                val next = try {
+                    plan(repo)
+                } catch (e: Exception) {
+                    if (repo.connectionError.value != e.message) {
+                        repo.appendLog("WARN", "新设置未生效，沿用现有连接：${e.message}")
+                        repo.setConnectionState(ConnectionState.CONNECTED, e.message)
+                    }
+                    return@collect
+                }
+                if (next.key == running?.key) {
+                    if (repo.connectionError.value != null) repo.setConnectionState(ConnectionState.CONNECTED)
+                    return@collect
+                }
+                currentCoroutineContext().ensureActive() // 计算期间用户可能已断开
+                repo.appendLog("INFO", "设置已变化，正在切换到 ${next.label}")
+                repo.setConnectionState(ConnectionState.CONNECTING)
+                updateNotification("FlowZX 正在切换", next.label)
+                apply(repo, next)
+            }
     }
 
     private fun uidOf(pkg: String): Int? = runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
 
     private fun startStatsPolling(
         controller: CoreController,
-        repo: com.flowzx.android.data.FlowzxRepository
+        repo: FlowzxRepository,
+        label: String
     ) {
         statsJob?.cancel()
-        val connectedAt = System.currentTimeMillis()
+        // 切换节点时沿用本次连接的累计流量与时长
+        val before = repo.traffic.value
+        val connectedAt = before.connectedSinceMs.takeIf { it > 0 } ?: System.currentTimeMillis()
         statsJob = scope.launch {
-            var totalUp = 0L
-            var totalDown = 0L
+            val power = getSystemService(PowerManager::class.java)
+            var totalUp = before.totalUpBytes
+            var totalDown = before.totalDownBytes
             val downHist = ArrayDeque<Long>(32)
             val upHist = ArrayDeque<Long>(32)
             while (isActive && controller.isRunning) {
@@ -189,12 +245,15 @@ class FlowzxVpnService : VpnService() {
                         downSpeedBps = downDelta,
                         totalUpBytes = totalUp,
                         totalDownBytes = totalDown,
-                        activeConnections = if (upDelta > 0 || downDelta > 0) 1 else 0,
                         connectedSinceMs = connectedAt,
                         downHistory = downHist.toList(),
                         upHistory = upHist.toList()
                     )
                 )
+                // 熄屏时不刷新通知，省电
+                if (power.isInteractive) {
+                    updateNotification("FlowZX 已连接", "$label\n↓ ${formatSpeed(downDelta)}  ↑ ${formatSpeed(upDelta)}")
+                }
             }
         }
     }
@@ -204,17 +263,24 @@ class FlowzxVpnService : VpnService() {
         teardown()
         val repo = (application as FlowzxApp).repository
         repo.setConnectionState(state, error)
+        repo.setActiveNodeName(null)
         repo.updateTraffic(TrafficStats())
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     @Synchronized
-    private fun teardown() {
+    private fun stopCore() {
         statsJob?.cancel()
         statsJob = null
         coreController?.let { ctrl -> runCatching { if (ctrl.isRunning) ctrl.stopLoop() } }
         coreController = null
+    }
+
+    @Synchronized
+    private fun teardown() {
+        stopCore()
+        running = null
         runCatching { tunInterface?.close() }
         tunInterface = null
     }
@@ -229,6 +295,7 @@ class FlowzxVpnService : VpnService() {
         if (repo.connectionState.value != ConnectionState.ERROR) {
             repo.setConnectionState(ConnectionState.DISCONNECTED)
         }
+        repo.setActiveNodeName(null)
         super.onDestroy()
     }
 
@@ -243,6 +310,10 @@ class FlowzxVpnService : VpnService() {
         }
     }
 
+    private fun updateNotification(title: String, text: String) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(title, text))
+    }
+
     private fun buildNotification(title: String, text: String): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
@@ -250,9 +321,19 @@ class FlowzxVpnService : VpnService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, FlowzxVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(text.replace('\n', ' '))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .addAction(0, "断开", stopIntent)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setSmallIcon(R.drawable.ic_flowzx_tile)
             .setContentIntent(openIntent)
             .setOngoing(true)

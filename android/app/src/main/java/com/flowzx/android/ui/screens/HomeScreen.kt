@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.data.RegionDetector
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.ServerNode
@@ -62,7 +63,6 @@ import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.StatusDot
 import com.flowzx.android.ui.components.TrafficSparkline
-import com.flowzx.android.ui.components.detectRegionBadge
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.components.formatDuration
 import com.flowzx.android.ui.components.formatSpeed
@@ -78,6 +78,7 @@ fun HomeScreen(
     val c = LocalConduitColors.current
     val haptics = LocalHapticFeedback.current
     val connState by repository.connectionState.collectAsState()
+    val activeNode by repository.activeNodeName.collectAsState()
     val connError by repository.connectionError.collectAsState()
     val servers by repository.servers.collectAsState()
     val selectedId by repository.selectedServerId.collectAsState()
@@ -201,7 +202,7 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                detectRegionBadge(selectedNode.name)?.let { region ->
+                                RegionDetector.badge(selectedNode.name)?.let { region ->
                                     ConduitPill(region, c.surface3, c.fg)
                                 }
                                 ConduitPill(selectedNode.protocol.uppercase(), c.flowWeak, c.flowHi)
@@ -263,7 +264,10 @@ fun HomeScreen(
                     }
                 }
 
-                connError?.let { Text("连接失败：$it", fontSize = 12.sp, color = c.err) }
+                connError?.let {
+                    val prefix = if (connState == ConnectionState.ERROR) "连接失败" else "新设置未生效，仍使用 ${activeNode ?: "原连接"}"
+                    Text("$prefix：$it", fontSize = 12.sp, color = c.err)
+                }
 
                 HorizontalDivider(color = c.hair)
 
@@ -328,10 +332,6 @@ fun HomeScreen(
 
         // Runtime Summary
         ConduitCard {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("活跃连接", fontSize = 12.sp, color = c.fgDim)
-                Text("${traffic.activeConnections}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.fg)
-            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("已导入节点", fontSize = 12.sp, color = c.fgDim)
                 Text("${servers.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.fg)

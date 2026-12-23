@@ -111,4 +111,11 @@ class SubscriptionTest {
         assertEquals(listOf(old[1].id, old[0].id), r.take(2).map { it.id })
         assertEquals(3, r.map { it.id }.toSet().size)
     }
+
+    @Test
+    fun httpUrlInput() {
+        val ok = listOf("https://a.test.com/sub?token=1", " HTTP://1.2.3.4:8080 ", "https://www.gstatic.com/generate_204")
+        for (s in ok) assertTrue(s, ShareUri.isHttpUrl(s))
+        for (s in listOf("", "https://", "ftp://a.com", "file:///x", "https://a b")) assertTrue(s, !ShareUri.isHttpUrl(s))
+    }
 }

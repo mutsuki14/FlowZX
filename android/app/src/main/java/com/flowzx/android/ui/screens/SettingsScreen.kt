@@ -61,6 +61,7 @@ import com.flowzx.android.BuildConfig
 import com.flowzx.android.data.AppUpdater
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.ReleaseUpdateInfo
+import com.flowzx.android.data.ShareUri
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.LogLevel
 import com.flowzx.android.model.PerAppMode
@@ -70,6 +71,7 @@ import com.flowzx.android.ui.components.AppPickerDialog
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
+import com.flowzx.android.ui.components.ConfirmDialog
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
 import com.flowzx.android.vpn.DnsAddress
@@ -91,6 +93,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by repository.settings.collectAsState()
+    var confirmReset by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var editPrompt by remember { mutableStateOf<TextEditPrompt?>(null) }
 
@@ -261,7 +264,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
             SettingToggleRow(
                 title = "分应用代理 (Per-App VPN)",
-                subtitle = "仅代理或绕过指定应用，重新连接后生效",
+                subtitle = "仅代理或绕过指定应用",
                 checked = settings.perAppProxyEnabled,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(perAppProxyEnabled = enabled) }
@@ -355,7 +358,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                             "Apple" to "https://captive.apple.com/hotspot-detect.html"
                         ),
                         validate = { v ->
-                            if (v.trim().matches(Regex("(?i)https?://[^\\s/]+\\S*"))) null
+                            if (ShareUri.isHttpUrl(v)) null
                             else "请输入 http:// 或 https:// 开头的完整地址"
                         },
                         onSave = { v ->
@@ -444,8 +447,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
             OutlinedButton(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    repository.updateSettings { AppSettings() }
-                    repository.appendLog("INFO", "Settings restored to defaults")
+                    confirmReset = true
                 }
             ) {
                 Text("恢复默认设置", color = c.err, fontSize = 13.sp)
@@ -536,6 +538,21 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         onClick = { updateInfo = null }
                     ) { Text("稍后") }
                 }
+            }
+        )
+    }
+
+    if (confirmReset) {
+        ConfirmDialog(
+            title = "恢复默认设置",
+            text = "DNS、网络、分应用代理等设置都会恢复默认。节点、订阅和规则不受影响。",
+            confirmLabel = "恢复默认",
+            onDismiss = { confirmReset = false },
+            onConfirm = {
+                repository.updateSettings { AppSettings() }
+                repository.appendLog("INFO", "Settings restored to defaults")
+                repository.notify("已恢复默认设置")
+                confirmReset = false
             }
         )
     }

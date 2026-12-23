@@ -100,12 +100,14 @@ data class LogEntry(
     val message: String
 )
 
+/** 操作反馈；[actionLabel] 非空时附带一个按钮（如「撤销」）。 */
+class UiNotice(val message: String, val actionLabel: String? = null, val action: () -> Unit = {})
+
 data class TrafficStats(
     val upSpeedBps: Long = 0L,
     val downSpeedBps: Long = 0L,
     val totalUpBytes: Long = 0L,
     val totalDownBytes: Long = 0L,
-    val activeConnections: Int = 0,
     val connectedSinceMs: Long = 0L,
     val downHistory: List<Long> = emptyList(),
     val upHistory: List<Long> = emptyList()
