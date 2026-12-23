@@ -425,6 +425,8 @@ export interface UserConfig {
   //   判定见 main/services/graphics-compat。Linux 已无条件禁用硬件加速 → 本开关在 Linux 是 no-op（设置页 Linux
   //   整卡隐藏，避免死开关谎称「硬件加速开启」）；实际生效面 = Win/mac。
   hardwareAcceleration?: boolean;
+  toggleProxyShortcut?: string; // 开启/关闭代理的全局快捷键（Electron accelerator）；空 = 未设置
+  handleImportLinks?: boolean; // 是否接管 clash:// 等通用一键导入链接（默认关，避免抢占其他客户端）
   // windowEffects（Windows Mica + macOS 透明/vibrancy 毛玻璃——同属 D 类合成层向量，故跨平台对齐）：
   //   false → 创建主窗不设 backgroundMaterial:'mica'（Win）、不开 transparent+vibrancy（mac），一律回落实色底，
   //   规避合成失效（electron #38743/#46753/#28255/#48031）的 hide/show 白屏。窗口 chrome（titleBarStyle 等）不受影响。

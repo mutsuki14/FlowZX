@@ -90,6 +90,14 @@ import type { HelperStatus, UserConfig } from '../shared/types';
 import { ipcEventEmitter } from './ipc/ipc-events';
 import { buildTrayCallbacks } from './tray-actions';
 import { scheduleStartupTasks } from './startup-tasks';
+import {
+  applyImportSchemes,
+  onImportLink,
+  receiveImportLink,
+  takeImportLink,
+} from './import-links';
+import { applyToggleShortcut } from './toggle-shortcut';
+import { findImportLink } from '../shared/import-link';
 import { replayConfigOnRendererReady } from './renderer-ready-replay';
 import { registerConfigChangeListener } from './config-change-handler';
 import { mainEventEmitter, MAIN_EVENTS } from './ipc/main-events';
@@ -188,8 +196,20 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_event, _commandLine, _workingDirectory) => {
+  app.on('second-instance', (_event, commandLine) => {
+    const link = findImportLink(commandLine);
+    if (link) receiveImportLink(link);
     showWindow();
+  });
+  // Windows / Linux：应用未运行时由链接启动，链接在自身参数里；macOS 走 open-url（可能早于 ready）
+  const startupLink = findImportLink(process.argv);
+  if (startupLink) receiveImportLink(startupLink);
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    const link = findImportLink([url]);
+    if (!link) return;
+    receiveImportLink(link);
+    if (app.isReady()) void showWindow();
   });
 }
 
@@ -2243,38 +2263,61 @@ if (gotTheLock) {
       return mainWindow?.isMaximized() ?? false;
     });
 
-    trayManager = new TrayManager(
-      mainWindow,
+    const trayCallbacks = buildTrayCallbacks({
+      getMainWindow: () => mainWindow,
+      getTrayManager: () => trayManager,
+      getProxyManager: () => proxyManager,
       logManager,
-      buildTrayCallbacks({
-        getMainWindow: () => mainWindow,
-        getTrayManager: () => trayManager,
-        getProxyManager: () => proxyManager,
-        logManager,
-        configManager,
-        updateService,
-        speedTestService,
-        showWindow,
-        updateTrayMenuState,
-        setPrivacyMode,
-        // 轻量模式恒不因 minimizeToTray 退出（代理不中断是其硬性契约）——等价于按 minimizeToTray=true
-        // 算 shouldQuitOnAllWindowsClosed，但 hasTray 兜底仍要判：托盘图标创建失败时，轻量模式销毁窗口
-        // 后台也会变成无窗口+无图标的僵尸，那种情形下仍需退出（10 分钟空闲自动触发时尤其够不着托盘菜单）。
-        markLightweightModeTransition: () => {
-          pendingQuitOnAllClosed = shouldQuitOnAllWindowsClosed(
-            process.platform,
-            true,
-            !!trayManager?.hasTray()
-          );
-        },
-      })
-    );
+      configManager,
+      updateService,
+      speedTestService,
+      showWindow,
+      updateTrayMenuState,
+      setPrivacyMode,
+      // 轻量模式恒不因 minimizeToTray 退出（代理不中断是其硬性契约）——等价于按 minimizeToTray=true
+      // 算 shouldQuitOnAllWindowsClosed，但 hasTray 兜底仍要判：托盘图标创建失败时，轻量模式销毁窗口
+      // 后台也会变成无窗口+无图标的僵尸，那种情形下仍需退出（10 分钟空闲自动触发时尤其够不着托盘菜单）。
+      markLightweightModeTransition: () => {
+        pendingQuitOnAllClosed = shouldQuitOnAllWindowsClosed(
+          process.platform,
+          true,
+          !!trayManager?.hasTray()
+        );
+      },
+    });
+    trayManager = new TrayManager(mainWindow, logManager, trayCallbacks);
     trayManager.createTray();
     // 补应用「按延迟排序」开关：若渲染端 mount 推送早于本行（极端时序），上面 handler 的 trayManager?. 已丢弃该值，
     // 此处用持有的最近值兜底（幂等：默认 false 时 no-op）。覆盖「持久 true 偏好在冷启被丢、托盘整会话停默认序」。
     trayManager.setSortByLatency(currentNodeSortByLatency);
 
     updateTrayMenuState(false);
+
+    // 一键导入链接：通知渲染端来取；窗口未建时由渲染端挂载后主动取
+    registerIpcHandler<void, string | null>(IPC_CHANNELS.LOCAL_IMPORT_TAKE_LINK, () =>
+      takeImportLink()
+    );
+    onImportLink(() => ipcEventEmitter.sendToAll(IPC_CHANNELS.EVENT_IMPORT_LINK, undefined));
+
+    // 全局快捷键：与托盘启停同一路径；启停进行中忽略重复按键
+    const toggleProxy = () => {
+      if (!proxyManager || proxyManager.isLifecycleBusy()) return;
+      void (proxyManager.getStatus().running
+        ? trayCallbacks.onStopProxy()
+        : trayCallbacks.onStartProxy());
+    };
+    registerIpcHandler<string, boolean>(IPC_CHANNELS.SHORTCUT_SET_TOGGLE, (_event, value) =>
+      applyToggleShortcut(value, toggleProxy)
+    );
+    const applyDesktopIntegration = () => {
+      const shortcut = configManager.get<string>('toggleProxyShortcut');
+      if (!applyToggleShortcut(shortcut, toggleProxy)) {
+        logManager.addLog('warn', `全局快捷键 ${shortcut} 已被其他程序占用`, 'Main');
+      }
+      applyImportSchemes(configManager.get<boolean>('handleImportLinks') === true);
+    };
+    setTimeout(applyDesktopIntegration, 3000); // Linux 注册链接要调用外部程序，避开启动高峰
+    mainEventEmitter.on(MAIN_EVENTS.CONFIG_CHANGED, applyDesktopIntegration);
 
     // 启动期延迟任务（自动连接 + 自动检查更新）已抽到 startup-tasks.scheduleStartupTasks。
     scheduleStartupTasks({

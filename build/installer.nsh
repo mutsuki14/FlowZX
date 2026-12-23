@@ -66,6 +66,7 @@
     !insertmacro SelectLang $R8 "Cleaning up user data" "清理用户数据" "清理使用者資料"
     DetailPrint "$R8 $APPDATA\flowz ..."
     RMDir /r "$APPDATA\flowz"
+    DeleteRegKey HKCU "Software\Classes\flowzx"
   ${endif}
 !macroend
 

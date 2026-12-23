@@ -1,5 +1,6 @@
 import { ConnectionControlCard } from '@/components/home/connection-control-card';
 import { ConnectionTopology } from '@/components/home/connection-topology';
+import { GettingStarted } from '@/components/home/getting-started';
 import { useAppStore } from '@/store/app-store';
 import { HomePageSkeleton } from './home-page-skeleton';
 import { useTranslation } from 'react-i18next';
@@ -52,6 +53,8 @@ export function HomePage() {
         <h1>{t('home.pageTitle')}</h1>
         <HomeHeaderSub />
       </div>
+
+      <GettingStarted />
 
       {/* 连接控制卡（合并原状态卡 + 代理控制卡）：出口节点 .npick + 连接圆钮三态 + 接管/分流 seg2 */}
       <ConnectionControlCard />

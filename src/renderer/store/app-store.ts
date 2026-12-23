@@ -1,3 +1,4 @@
+import type { ImportDraft } from '../../shared/import-link';
 import { settingsEdit, type SettingsDelta, type SettingsPatch } from '../../shared/settings-patch';
 /**
  * Zustand store for application state management
@@ -140,7 +141,10 @@ interface AppState {
   currentView: string;
   // 首页空状态跳服务器页时的意图：'add-server' 唤起 ServerConfigDialog，'add-sub' 唤起订阅对话框（SubscriptionDialog），
   // 'ts-settings'（§H）落组网 tab + 自动打开 TS 设置弹窗（选出口设备），null 为无意图
-  serverPageAction: 'add-server' | 'add-sub' | 'ts-settings' | null;
+  serverPageAction: 'add-server' | 'add-sub' | 'import' | 'ts-settings' | null;
+  // 一键导入链接 / 拖入文件识别出的内容，由节点页预填对话框后清空
+  importDraft: ImportDraft | null;
+  setImportDraft: (draft: ImportDraft | null) => void;
   // 设置页子节（general/about/...）。提升到 store，供非设置页组件（如 naive 横幅「去更新」）跨页导航到指定节
   settingsSection: string;
   // F27：进入设置页前的来源视图，设置页「返回」按钮的导航目标（默认 home）
@@ -226,7 +230,7 @@ interface AppState {
 
   // Actions
   setCurrentView: (view: string) => void;
-  setServerPageAction: (action: 'add-server' | 'add-sub' | 'ts-settings' | null) => void;
+  setServerPageAction: (action: AppState['serverPageAction']) => void;
   setSettingsSection: (section: string) => void;
   /** 应用一批测速结果（serverId→latency）：合并 latencyMap + 打 latencyTestedAt 时间戳（单一结果应用路径，会话内存态）。
    *  notInPool（§16.3.3）：本次「非池成员」缺席节点 id → 加入 speedTestNotInPool；拿到真值的节点从该集合移除（已入池）。 */
@@ -307,6 +311,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Initial State
   currentView: 'home',
   serverPageAction: null,
+  importDraft: null,
   settingsSection: 'general',
   settingsReturnView: 'home',
   proxyBusy: false,
@@ -345,6 +350,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       settingsReturnView:
         view === 'settings' && s.currentView !== 'settings' ? s.currentView : s.settingsReturnView,
     })),
+  setImportDraft: (draft) => set({ importDraft: draft }),
   setServerPageAction: (action) => set({ serverPageAction: action }),
   setSettingsSection: (section) => set({ settingsSection: section }),
   markSpeedTestAttempted: () => set({ speedTestAttempted: true }),

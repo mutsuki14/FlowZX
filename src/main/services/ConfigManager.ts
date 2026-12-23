@@ -3,6 +3,7 @@
  * 负责用户配置的加载、保存、验证和管理
  */
 
+import { isValidAccelerator } from '../../shared/accelerator';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
@@ -962,6 +963,12 @@ export class ConfigManager implements IConfigManager {
     ) {
       this.log('warn', 'hardwareAcceleration must be a boolean; resetting to default (enabled)');
       delete config.hardwareAcceleration;
+    }
+    if (config.toggleProxyShortcut && !isValidAccelerator(config.toggleProxyShortcut)) {
+      delete config.toggleProxyShortcut;
+    }
+    if (config.handleImportLinks !== undefined && typeof config.handleImportLinks !== 'boolean') {
+      delete config.handleImportLinks;
     }
     if (config.windowEffects !== undefined && typeof config.windowEffects !== 'boolean') {
       this.log('warn', 'windowEffects must be a boolean; resetting to default (enabled)');

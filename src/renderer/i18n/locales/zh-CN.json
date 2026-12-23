@@ -426,7 +426,15 @@
       "hardwareAcceleration": "硬件加速",
       "hardwareAccelerationDesc": "关闭后使用软件渲染，可解决部分设备的白屏、花屏、GPU 进程反复崩溃。需重启 FlowZ 生效。",
       "windowEffects": "窗口特效",
-      "windowEffectsDesc": "Windows Mica 材质、macOS 毛玻璃。关闭后使用纯色背景，可解决窗口空白、合成异常。需重启 FlowZ 生效。"
+      "windowEffectsDesc": "Windows Mica 材质、macOS 毛玻璃。关闭后使用纯色背景，可解决窗口空白、合成异常。需重启 FlowZ 生效。",
+      "toggleShortcut": "开启 / 关闭代理快捷键",
+      "toggleShortcutDesc": "在任何程序中按下都有效；至少包含 Ctrl、Alt 或 Win / Command",
+      "shortcutRecording": "请按下组合键…",
+      "shortcutUnset": "点击设置",
+      "shortcutClear": "清除",
+      "shortcutConflict": "该快捷键已被其他程序占用，请换一个",
+      "handleImportLinks": "打开网页上的一键导入链接",
+      "handleImportLinksDesc": "接管 clash://、sing-box:// 等链接；会取代其他客户端。flowzx:// 始终可用"
     },
     "coreVersion": {
       "changedTitle": "sing-box 内核已更新",
@@ -1885,7 +1893,10 @@
     "errEmpty": "未解析到可用节点",
     "errEmptyInput": "请选择文件或粘贴内容",
     "errTooLarge": "文件过大（上限 10 MB）",
-    "importFailed": "导入失败"
+    "importFailed": "导入失败",
+    "pickQr": "识别二维码图片…",
+    "errNoQr": "图片中没有识别到可导入的二维码",
+    "errLink": "导入链接无效或不受支持"
   },
   "errors": {
     "configError": "配置错误",
@@ -1932,5 +1943,18 @@
     "installFailed": "安装失败",
     "openExternalFailed": "打开链接失败：{{error}}",
     "setConfigFailed": "设置保存失败"
+  },
+  "gettingStarted": {
+    "title": "开始使用",
+    "desc": "四步即可连接；也可以把配置文件或二维码图片直接拖进窗口。",
+    "dismiss": "关闭引导",
+    "add": "添加订阅或节点",
+    "addDesc": "粘贴订阅链接，或从文件、二维码导入",
+    "select": "选择节点",
+    "selectDesc": "在下方「出口节点」中选一个",
+    "takeover": "选择接管方式",
+    "takeoverDesc": "浏览器用「系统代理」，所有程序用「TUN 网卡」",
+    "connect": "开启代理",
+    "connectDesc": "点右侧圆形按钮，变红即已连接"
   }
 }

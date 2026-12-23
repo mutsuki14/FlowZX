@@ -34,6 +34,8 @@ interface SubscriptionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription?: SubscriptionConfig;
+  /** 新增时的预填内容（一键导入链接 / 二维码）。 */
+  draft?: { name: string; url: string };
   // 返回 ok 让对话框区分成功/失败：失败(ok:false)不关窗、留住用户输入。兼容 void（旧契约按成功关窗）。
   // add 预检失败携 errorKind/httpStatus → 对话框按分类展示错误文案（sub.preview.*）。
   onSave: (
@@ -47,6 +49,7 @@ export function SubscriptionDialog({
   open,
   onOpenChange,
   subscription,
+  draft,
   onSave,
   subscriptionProxyPolicy = 'follow',
 }: SubscriptionDialogProps) {
@@ -89,15 +92,15 @@ export function SubscriptionDialog({
         setUpdateViaProxy(subscription.updateViaProxy ?? false);
         setPreferredCore(subscription.preferredCore ?? 'sing-box');
       } else {
-        setName('');
-        setUrl('');
+        setName(draft?.name ?? '');
+        setUrl(draft?.url ?? '');
         setAutoUpdate(false);
         setUserAgent('');
         setUpdateViaProxy(false);
         setPreferredCore('sing-box');
       }
     }
-  }, [open, subscription]);
+  }, [open, subscription, draft]);
 
   const handleSave = async () => {
     let hasError = false;

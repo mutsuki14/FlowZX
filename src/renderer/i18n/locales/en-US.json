@@ -426,7 +426,15 @@
       "hardwareAcceleration": "Hardware acceleration",
       "hardwareAccelerationDesc": "Turning this off switches to software rendering, which can fix a blank window, visual artifacts, or a repeatedly crashing GPU process on some devices. Restart FlowZ to take effect.",
       "windowEffects": "Window effects",
-      "windowEffectsDesc": "Mica material on Windows, frosted glass on macOS. Turning this off uses a solid background, which can fix a blank window or compositing glitches. Restart FlowZ to take effect."
+      "windowEffectsDesc": "Mica material on Windows, frosted glass on macOS. Turning this off uses a solid background, which can fix a blank window or compositing glitches. Restart FlowZ to take effect.",
+      "toggleShortcut": "Start / stop proxy shortcut",
+      "toggleShortcutDesc": "Works in any app; must include Ctrl, Alt or Win / Command",
+      "shortcutRecording": "Press a key combination…",
+      "shortcutUnset": "Click to set",
+      "shortcutClear": "Clear",
+      "shortcutConflict": "That shortcut is used by another app. Try a different one",
+      "handleImportLinks": "Open one-click import links from web pages",
+      "handleImportLinksDesc": "Handles clash://, sing-box:// and similar links instead of other clients. flowzx:// always works"
     },
     "coreVersion": {
       "changedTitle": "sing-box Core Updated",
@@ -1885,7 +1893,10 @@
     "errEmpty": "No usable nodes found",
     "errEmptyInput": "Please select a file or paste content",
     "errTooLarge": "File too large (max 10 MB)",
-    "importFailed": "Import failed"
+    "importFailed": "Import failed",
+    "pickQr": "Read a QR code image…",
+    "errNoQr": "No importable QR code found in the image",
+    "errLink": "The import link is invalid or unsupported"
   },
   "errors": {
     "configError": "Configuration Error",
@@ -1932,5 +1943,18 @@
     "installFailed": "Install failed",
     "openExternalFailed": "Failed to open link: {{error}}",
     "setConfigFailed": "Failed to save setting"
+  },
+  "gettingStarted": {
+    "title": "Get started",
+    "desc": "Connect in four steps. You can also drop a config file or QR code image into this window.",
+    "dismiss": "Dismiss guide",
+    "add": "Add a subscription or node",
+    "addDesc": "Paste a subscription link, or import from a file or QR code",
+    "select": "Choose a node",
+    "selectDesc": "Pick one under Exit node below",
+    "takeover": "Choose a takeover method",
+    "takeoverDesc": "System proxy for browsers, TUN for every app",
+    "connect": "Start the proxy",
+    "connectDesc": "Click the round button; red means connected"
   }
 }

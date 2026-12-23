@@ -21,6 +21,8 @@ const fields = [
   'desktopNotifications',
   'disableAutoRestartOnConfigChange',
   'hardwareAcceleration',
+  'toggleProxyShortcut',
+  'handleImportLinks',
   'windowEffects',
   'language',
   'autoUpdateCore',

@@ -215,6 +215,7 @@ export function AppRulesCard() {
           <input
             type="text"
             placeholder={t('rules.searchAppsFull', '搜索应用 / geosite / 进程名…')}
+            data-page-search
             value={appSearchQuery}
             onChange={(e) => setAppSearchQuery(e.target.value)}
           />

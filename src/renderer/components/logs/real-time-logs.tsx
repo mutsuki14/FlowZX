@@ -187,6 +187,7 @@ export function RealTimeLogs({
             <input
               className="input"
               type="text"
+              data-page-search
               placeholder={t('home.searchLogs') as string}
               aria-label={t('home.searchLogs') as string}
               value={searchTerm}

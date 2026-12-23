@@ -67,6 +67,23 @@ export function ServerPage() {
   const [isSubDialogOpen, setIsSubDialogOpen] = useState(false);
   const [editingSub, setEditingSub] = useState<SubscriptionConfig | undefined>();
   const [isLocalImportOpen, setIsLocalImportOpen] = useState(false);
+  const importDraft = useAppStore((s) => s.importDraft);
+  const setImportDraft = useAppStore((s) => s.setImportDraft);
+  const [subDraft, setSubDraft] = useState<{ name: string; url: string } | undefined>();
+  const [importText, setImportText] = useState<string | undefined>();
+
+  // 链接 / 二维码 / 拖入的内容：预填对应对话框，由用户确认
+  useEffect(() => {
+    if (!importDraft) return;
+    const isSub = importDraft.kind === 'subscription';
+    if (importDraft.kind === 'subscription') {
+      setEditingSub(undefined);
+      setSubDraft(importDraft);
+    } else setImportText(importDraft.text);
+    setIsSubDialogOpen(isSub);
+    setIsLocalImportOpen(!isSub);
+    setImportDraft(null);
+  }, [importDraft, setImportDraft]);
 
   const servers = config?.servers || [];
   // 页级「全部测速」：跨所有分组测全量（与托盘 testAllServers 同口径）；hook 内部 filter 不可测节点、全不可测则 toast。
@@ -182,6 +199,9 @@ export function ServerPage() {
     } else if (serverPageAction === 'add-sub') {
       setEditingSub(undefined);
       setIsSubDialogOpen(true);
+      setServerPageAction(null);
+    } else if (serverPageAction === 'import') {
+      setIsLocalImportOpen(true);
       setServerPageAction(null);
     } else if (serverPageAction === 'ts-settings') {
       setTabOverride('mesh'); // 兜底落组网 tab（TS=选中出口时 selectedGroupKey 本就 mesh，此处防未选态）
@@ -483,15 +503,23 @@ export function ServerPage() {
 
       <SubscriptionDialog
         open={isSubDialogOpen}
-        onOpenChange={setIsSubDialogOpen}
+        onOpenChange={(open) => {
+          setIsSubDialogOpen(open);
+          if (!open) setSubDraft(undefined);
+        }}
         subscription={editingSub}
+        draft={subDraft}
         onSave={handleSaveSubscription}
         subscriptionProxyPolicy={config?.subscriptionProxyPolicy}
       />
 
       <LocalImportDialog
         open={isLocalImportOpen}
-        onOpenChange={setIsLocalImportOpen}
+        onOpenChange={(open) => {
+          setIsLocalImportOpen(open);
+          if (!open) setImportText(undefined);
+        }}
+        initialText={importText}
         onImportSuccess={handleImportSuccess}
       />
     </section>

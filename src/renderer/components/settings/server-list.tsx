@@ -36,6 +36,7 @@ import {
 } from '../../../shared/endpoint-routes';
 import { ServerCard } from './server-card';
 import { ServerRow } from './server-row';
+import { LazyChunks } from './lazy-chunks';
 import {
   hasShareLink,
   type ServerConfigWithId,
@@ -299,6 +300,7 @@ export function ServerList({
           <Search />
           <input
             type="text"
+            data-page-search
             placeholder={t('servers.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -496,41 +498,49 @@ export function ServerList({
         </div>
       ) : viewMode === 'card' ? (
         <div className="nd-grid">
-          {filteredServers.map((server) => (
-            <ServerCard
-              key={server.id}
-              server={server}
-              selectedServerId={selectedServerId}
-              isSelecting={isSelecting}
-              selectedIds={selectedIds}
-              invalidNodes={invalidNodes}
-              tailscaleLoginStates={tailscaleLoginStates}
-              tailscaleAuthUrls={tailscaleAuthUrls}
-              shadowedCidrs={shadowedCidrs}
-              onSelectServer={onSelectServer}
-              onToggleSelect={toggleSelect}
-              actions={actions}
-            />
-          ))}
+          <LazyChunks
+            items={filteredServers}
+            chunkHeight={1700}
+            render={(server) => (
+              <ServerCard
+                key={server.id}
+                server={server}
+                selectedServerId={selectedServerId}
+                isSelecting={isSelecting}
+                selectedIds={selectedIds}
+                invalidNodes={invalidNodes}
+                tailscaleLoginStates={tailscaleLoginStates}
+                tailscaleAuthUrls={tailscaleAuthUrls}
+                shadowedCidrs={shadowedCidrs}
+                onSelectServer={onSelectServer}
+                onToggleSelect={toggleSelect}
+                actions={actions}
+              />
+            )}
+          />
         </div>
       ) : (
         <div className="nd-rows">
-          {filteredServers.map((server) => (
-            <ServerRow
-              key={server.id}
-              server={server}
-              selectedServerId={selectedServerId}
-              isSelecting={isSelecting}
-              selectedIds={selectedIds}
-              invalidNodes={invalidNodes}
-              tailscaleLoginStates={tailscaleLoginStates}
-              tailscaleAuthUrls={tailscaleAuthUrls}
-              shadowedCidrs={shadowedCidrs}
-              onSelectServer={onSelectServer}
-              onToggleSelectId={toggleSelectId}
-              actions={actions}
-            />
-          ))}
+          <LazyChunks
+            items={filteredServers}
+            chunkHeight={2100}
+            render={(server) => (
+              <ServerRow
+                key={server.id}
+                server={server}
+                selectedServerId={selectedServerId}
+                isSelecting={isSelecting}
+                selectedIds={selectedIds}
+                invalidNodes={invalidNodes}
+                tailscaleLoginStates={tailscaleLoginStates}
+                tailscaleAuthUrls={tailscaleAuthUrls}
+                shadowedCidrs={shadowedCidrs}
+                onSelectServer={onSelectServer}
+                onToggleSelectId={toggleSelectId}
+                actions={actions}
+              />
+            )}
+          />
         </div>
       )}
     </div>

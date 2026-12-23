@@ -42,16 +42,17 @@ FlowZX — форк кроссплатформенного прокси-клие
 
 ## Скачать и установить
 
-Последнюю версию можно скачать на странице [Releases](https://github.com/mutsuki14/FlowZX/releases/latest). Ниже — прямые ссылки на файлы v4.6.4:
+Последнюю версию можно скачать на странице [Releases](https://github.com/mutsuki14/FlowZX/releases/latest). Ниже — прямые ссылки на файлы v4.11.1:
 
 | Платформа | Файл | Описание |
 |---|---|---|
-| Windows x64 | [FlowZ-4.6.4-win-x64-setup.exe](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-win-x64-setup.exe) | Установщик: по умолчанию устанавливается только для текущего пользователя (при установке можно выбрать всех пользователей), каталог установки можно выбрать |
-| Windows x64 | [FlowZ-4.6.4-win-x64-portable.exe](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-win-x64-portable.exe) | Портативная версия, данные хранятся в папке `data\` рядом с exe |
-| macOS | [FlowZ-4.6.4-mac-arm64.dmg](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-mac-arm64.dmg) | Apple Silicon (чипы серии M) |
-| macOS | [FlowZ-4.6.4-mac-x64.dmg](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-mac-x64.dmg) | Процессоры Intel |
-| Linux x86_64 | [FlowZ-4.6.4-linux-x86_64.AppImage](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-linux-x86_64.AppImage) | Без установки, требуется FUSE 2 |
-| Linux x86_64 | [FlowZ-4.6.4-linux-amd64.deb](https://github.com/mutsuki14/FlowZX/releases/download/v4.6.4/FlowZ-4.6.4-linux-amd64.deb) | Debian / Ubuntu, устанавливается в `/opt/FlowZ`; рекомендуется также установить `policykit-1` |
+| Windows x64 | [FlowZ-4.11.1-win-x64-setup.exe](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-win-x64-setup.exe) | Установщик: по умолчанию устанавливается только для текущего пользователя (при установке можно выбрать всех пользователей), каталог установки можно выбрать |
+| Windows x64 | [FlowZ-4.11.1-win-x64-portable.exe](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-win-x64-portable.exe) | Портативная версия, данные хранятся в папке `data\` рядом с exe |
+| macOS | [FlowZ-4.11.1-mac-arm64.dmg](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-mac-arm64.dmg) | Apple Silicon (чипы серии M) |
+| macOS | [FlowZ-4.11.1-mac-x64.dmg](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-mac-x64.dmg) | Процессоры Intel |
+| Linux x86_64 | [FlowZ-4.11.1-linux-x86_64.AppImage](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-linux-x86_64.AppImage) | Без установки, требуется FUSE 2 |
+| Linux x86_64 | [FlowZ-4.11.1-linux-amd64.deb](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZ-4.11.1-linux-amd64.deb) | Debian / Ubuntu, устанавливается в `/opt/FlowZ`; рекомендуется также установить `policykit-1` |
+| Android | [FlowZX-Android-v4.11.1.apk](https://github.com/mutsuki14/FlowZX/releases/download/v4.11.1/FlowZX-Android-v4.11.1.apk) | Android 8.0 и новее; сборки по архитектурам — на странице Releases |
 
 | Платформа | Системные требования |
 |---|---|
@@ -268,7 +269,7 @@ TLS-узлы с заполненным полем «Отпечаток серт�
 
 ### Как сменить версию sing-box?
 
-Выберите версию в разделе «Выбор версии» в «Настройки → Дополнительно → Управление ядром» и нажмите «Установить»: FlowZX скачает её со страницы официальных релизов SagerNet/sing-box, проверит по дайджесту SHA-256 из GitHub API (отдельных файлов контрольных сумм проект не публикует), проверит текущую конфигурацию командой `sing-box check` и переключится (если прокси запущен, он один раз перезапустится; если после этого он не запустится, прежнее ядро вернётся автоматически). Версии старее встроенной (в 4.6.4 — 1.14.0-rc.1) не предлагаются; чтобы видеть alpha / beta / rc, включите «Показывать пре-релизы». Если включено автообновление и оно позже заменит выбранную версию, в окне подтверждения можно отметить «Закрепить эту версию (приостановить автообновление)». Сборки начиная с 1.15.0-alpha.11 собираются без gVisor, поэтому их установка отклоняется, пока сетевой стек TUN — gvisor или mixed (Auto на macOS / Windows означает gvisor): сначала переключите его на system в «Настройки → Сеть». «Откатить» возвращает предыдущее ядро, а при выборе встроенной версии доступна кнопка «Восстановить встроенную». Подробнее — в [docs/CORE.md](docs/CORE.md).
+Выберите версию в разделе «Выбор версии» в «Настройки → Дополнительно → Управление ядром» и нажмите «Установить»: FlowZX скачает её со страницы официальных релизов SagerNet/sing-box, проверит по дайджесту SHA-256 из GitHub API (отдельных файлов контрольных сумм проект не публикует), проверит текущую конфигурацию командой `sing-box check` и переключится (если прокси запущен, он один раз перезапустится; если после этого он не запустится, прежнее ядро вернётся автоматически). Версии старее встроенной (в 4.11.1 — 1.14.0-rc.1) не предлагаются; чтобы видеть alpha / beta / rc, включите «Показывать пре-релизы». Если включено автообновление и оно позже заменит выбранную версию, в окне подтверждения можно отметить «Закрепить эту версию (приостановить автообновление)». Сборки начиная с 1.15.0-alpha.11 собираются без gVisor, поэтому их установка отклоняется, пока сетевой стек TUN — gvisor или mixed (Auto на macOS / Windows означает gvisor): сначала переключите его на system в «Настройки → Сеть». «Откатить» возвращает предыдущее ядро, а при выборе встроенной версии доступна кнопка «Восстановить встроенную». Подробнее — в [docs/CORE.md](docs/CORE.md).
 
 ### Соединение ненадолго прерывается после изменения настроек?
 

@@ -287,6 +287,7 @@ export function RulesPage() {
                 <Search size={15} />
                 <input
                   type="text"
+                  data-page-search
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t('rules.searchPlaceholder', '搜索规则（备注 / 值 / 类型 / 策略）')}

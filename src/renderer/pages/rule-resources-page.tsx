@@ -472,6 +472,7 @@ export function RuleResourcesPage() {
               <Search />
               <input
                 className="input"
+                data-page-search
                 value={tableSearch}
                 onChange={(e) => setTableSearch(e.target.value)}
                 placeholder={t('ruleResources.searchDownloaded', '搜索资源…')}

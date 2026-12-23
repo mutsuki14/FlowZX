@@ -1037,6 +1037,17 @@ export const localImportApi = {
   }> {
     return ipcClient.invoke(IPC_CHANNELS.LOCAL_IMPORT_PICK_FILE);
   },
+  /** 取走一条待处理的一键导入链接；没有返回 null。 */
+  takeLink(): Promise<string | null> {
+    return ipcClient.invoke(IPC_CHANNELS.LOCAL_IMPORT_TAKE_LINK);
+  },
+};
+
+export const shortcutApi = {
+  /** 注册「开启 / 关闭代理」全局快捷键；空串 = 取消；被占用返回 false。 */
+  setToggle(value: string): Promise<boolean> {
+    return ipcClient.invoke(IPC_CHANNELS.SHORTCUT_SET_TOGGLE, value);
+  },
 };
 
 export const api = {
@@ -1058,6 +1069,7 @@ export const api = {
   xrayCore: xrayCoreApi,
   subscription: subscriptionApi,
   localImport: localImportApi,
+  shortcut: shortcutApi,
   backup: backupApi,
   diagnostic: diagnosticApi,
   helper: helperApi,

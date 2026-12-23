@@ -426,7 +426,15 @@
       "hardwareAcceleration": "硬體加速",
       "hardwareAccelerationDesc": "關閉後改用軟體轉譯，可解決部分裝置的白屏、花屏、GPU 處理程序反覆崩潰。需重新啟動 FlowZ 才會生效。",
       "windowEffects": "視窗特效",
-      "windowEffectsDesc": "Windows Mica 材質、macOS 毛玻璃。關閉後改用純色背景，可解決視窗空白、合成異常。需重新啟動 FlowZ 才會生效。"
+      "windowEffectsDesc": "Windows Mica 材質、macOS 毛玻璃。關閉後改用純色背景，可解決視窗空白、合成異常。需重新啟動 FlowZ 才會生效。",
+      "toggleShortcut": "開啟 / 關閉代理快速鍵",
+      "toggleShortcutDesc": "在任何程式中按下都有效；至少包含 Ctrl、Alt 或 Win / Command",
+      "shortcutRecording": "請按下組合鍵…",
+      "shortcutUnset": "點擊設定",
+      "shortcutClear": "清除",
+      "shortcutConflict": "此快速鍵已被其他程式占用，請換一個",
+      "handleImportLinks": "開啟網頁上的一鍵匯入連結",
+      "handleImportLinksDesc": "接管 clash://、sing-box:// 等連結；會取代其他用戶端。flowzx:// 一律可用"
     },
     "coreVersion": {
       "changedTitle": "sing-box 核心已更新",
@@ -1885,7 +1893,10 @@
     "errEmpty": "未解析到可用節點",
     "errEmptyInput": "請選擇檔案或貼上內容",
     "errTooLarge": "檔案過大（上限 10 MB）",
-    "importFailed": "匯入失敗"
+    "importFailed": "匯入失敗",
+    "pickQr": "辨識 QR Code 圖片…",
+    "errNoQr": "圖片中沒有辨識到可匯入的 QR Code",
+    "errLink": "匯入連結無效或不受支援"
   },
   "errors": {
     "configError": "設定錯誤",
@@ -1932,5 +1943,18 @@
     "installFailed": "安裝失敗",
     "openExternalFailed": "開啟連結失敗：{{error}}",
     "setConfigFailed": "設定儲存失敗"
+  },
+  "gettingStarted": {
+    "title": "開始使用",
+    "desc": "四步即可連線；也可以把設定檔或 QR Code 圖片直接拖進視窗。",
+    "dismiss": "關閉引導",
+    "add": "新增訂閱或節點",
+    "addDesc": "貼上訂閱連結，或從檔案、QR Code 匯入",
+    "select": "選擇節點",
+    "selectDesc": "在下方「出口節點」中選一個",
+    "takeover": "選擇接管方式",
+    "takeoverDesc": "瀏覽器用「系統代理」，所有程式用「TUN 網卡」",
+    "connect": "開啟代理",
+    "connectDesc": "點右側圓形按鈕，變紅即已連線"
   }
 }

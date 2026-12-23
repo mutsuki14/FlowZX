@@ -12,6 +12,7 @@
   ],
   "electronLanguages": ["zh-CN", "zh-TW", "en-US", "ru", "fa"],
   "asar": true,
+  "protocols": [{ "name": "FlowZX", "schemes": ["flowzx"] }],
   "win": {
     "target": [
       {
@@ -91,6 +92,13 @@
     ],
     "icon": "build/icon.icns",
     "category": "public.app-category.utilities",
+    "protocols": [
+      {
+        "name": "Subscription import",
+        "schemes": ["clash", "clashmeta", "mihomo", "sing-box"],
+        "role": "Viewer"
+      }
+    ],
     "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
     "identity": null,
     "gatekeeperAssess": false,

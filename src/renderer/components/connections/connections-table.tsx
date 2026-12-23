@@ -399,6 +399,7 @@ export function ConnectionsTable() {
           <Search />
           <input
             type="text"
+            data-page-search
             placeholder={t('connections.search')}
             aria-label={t('connections.search')}
             value={search}

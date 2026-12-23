@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useState, useEffect, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { SettingsRow } from './settings-row';
+import { ShortcutInput } from './shortcut-input';
 
 type ToggleField =
   | 'autoStart'
@@ -18,6 +19,7 @@ type ToggleField =
   | 'desktopNotifications'
   | 'disableAutoRestartOnConfigChange'
   | 'hardwareAcceleration'
+  | 'handleImportLinks'
   | 'windowEffects';
 
 export function GeneralSettings() {
@@ -163,6 +165,23 @@ export function GeneralSettings() {
             field="disableAutoRestartOnConfigChange"
             checked={config.disableAutoRestartOnConfigChange === true}
           />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.general.toggleShortcut')}
+          description={t('settings.general.toggleShortcutDesc')}
+        >
+          <ShortcutInput
+            value={config.toggleProxyShortcut ?? ''}
+            onSave={async (value) => {
+              await editSettings(config, { toggleProxyShortcut: value });
+            }}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.general.handleImportLinks')}
+          description={t('settings.general.handleImportLinksDesc')}
+        >
+          <Toggle field="handleImportLinks" checked={config.handleImportLinks === true} />
         </SettingsRow>
         <RuntimePanel />
         <SettingsRow

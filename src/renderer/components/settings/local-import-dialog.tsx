@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,12 +26,17 @@ import {
   Edit2,
   FileText,
   FolderOpen,
+  QrCode,
 } from 'lucide-react';
 import { api } from '@/ipc/api-client';
 import { cn } from '@/lib/utils';
 import type { ServerConfig, ImportParseResult } from '@/bridge/types';
 import { useTranslation } from 'react-i18next';
 import { isXrayCustomNode } from '../../../shared/xray';
+import { parseImportText } from '../../../shared/import-link';
+import { readImportFile } from '@/lib/read-import-file';
+import { importFileErrorText } from '@/hooks/use-external-import';
+import { useAppStore } from '@/store/app-store';
 
 /** 解析告警（链式代理未保留 / 透传为自定义 Xray 节点 / Clash 跳过原因…）在预览里默认展示的条数，其余折叠为「+N」。 */
 const WARNINGS_SHOWN = 3;
@@ -40,9 +45,16 @@ interface LocalImportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImportSuccess?: () => void;
+  /** 外部带入的内容：打开即填入并解析。 */
+  initialText?: string;
 }
 
-export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: LocalImportDialogProps) {
+export function LocalImportDialog({
+  open,
+  onOpenChange,
+  onImportSuccess,
+  initialText,
+}: LocalImportDialogProps) {
   const { t } = useTranslation();
   // 默认 text：代理客户端导入多为粘贴分享链接 / 订阅 URL / Base64，文件导入相对低频 → 高频路径前置 + 默认选中。
   const [tab, setTab] = useState<'file' | 'text'>('text');
@@ -90,8 +102,19 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
     }
   };
 
-  const handleParse = async () => {
-    const text = content.trim();
+  const setImportDraft = useAppStore((s) => s.setImportDraft);
+  const qrInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImage = async (file: File) => {
+    try {
+      setImportDraft(await readImportFile(file));
+    } catch (err) {
+      toast.error(importFileErrorText(err));
+    }
+  };
+
+  const handleParse = async (raw = content) => {
+    const text = raw.trim();
     if (!text) {
       // 空输入内联标红（切到粘贴 tab 使输入框可见），取代 toast。
       setContentError(true);
@@ -100,6 +123,13 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
     }
     if (text.length > 10 * 1024 * 1024) {
       toast.error(t('localImport.errTooLarge', 'File too large (max 10 MB)'));
+      return;
+    }
+    // 粘贴的是订阅地址或一键导入链接：转到「添加订阅」，不当成 HTTP 代理节点
+    const draft = parseImportText(text);
+    if (draft?.kind === 'subscription') {
+      handleClose();
+      setImportDraft(draft);
       return;
     }
     setIsParsing(true);
@@ -133,6 +163,17 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
       setIsParsing(false);
     }
   };
+
+  useEffect(() => {
+    if (!open || initialText === undefined) return;
+    setTab('text');
+    setContent(initialText);
+    setFileName('');
+    setContentError(false);
+    resetResult();
+    void handleParse(initialText);
+    // 只在带入新内容时执行
+  }, [open, initialText]);
 
   const handleImport = async () => {
     if (nodes.length === 0 && subs.length === 0) return;
@@ -275,6 +316,26 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
                 <FolderOpen className="h-4 w-4 me-2 shrink-0" />
                 {t('localImport.pickFile', 'Browse…')}
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full justify-start font-normal"
+                onClick={() => qrInputRef.current?.click()}
+              >
+                <QrCode className="h-4 w-4 me-2 shrink-0" />
+                {t('localImport.pickQr')}
+              </Button>
+              <input
+                ref={qrInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void handleImage(file);
+                }}
+              />
               {fileName && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <FileText className="h-3.5 w-3.5" />
@@ -301,6 +362,12 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
                   if (contentError) setContentError(false);
                   resetResult();
                 }}
+                onPaste={(e) => {
+                  const image = [...e.clipboardData.files].find((x) => x.type.startsWith('image/'));
+                  if (!image) return;
+                  e.preventDefault();
+                  void handleImage(image);
+                }}
                 aria-invalid={contentError}
                 className={cn(
                   'min-h-[120px] resize-none font-mono text-xs',
@@ -315,7 +382,7 @@ export function LocalImportDialog({ open, onOpenChange, onImportSuccess }: Local
             </TabsContent>
           </Tabs>
 
-          <Button onClick={handleParse} disabled={isParsing} className="w-full">
+          <Button onClick={() => void handleParse()} disabled={isParsing} className="w-full">
             {isParsing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (

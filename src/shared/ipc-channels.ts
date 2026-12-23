@@ -32,6 +32,8 @@ export const IPC_CHANNELS = {
   SERVER_ADD_BULK: 'server:addBulk', // 批量添加自建节点（本地导入，一次 loadConfig→saveConfig）
   LOCAL_IMPORT_PARSE: 'localImport:parse', // 本地导入：解析文件/文本 → 预览（节点 + 订阅 + 统计）；不可识别格式 throw
   LOCAL_IMPORT_PICK_FILE: 'localImport:pickFile', // 本地导入：弹系统原生文件对话框选配置文件 + 读内容回传（替代 HTML input，避开 Chromium 英文文案、对话框天然跟随系统语言）
+  LOCAL_IMPORT_TAKE_LINK: 'localImport:takeLink', // 取走一条待处理的一键导入链接（无则 null）
+  SHORTCUT_SET_TOGGLE: 'shortcut:setToggle', // 注册「开启/关闭代理」全局快捷键，被占用返回 false
   SERVER_UPDATE: 'server:update',
   SERVER_DELETE: 'server:delete',
   SERVER_DELETE_BATCH: 'server:deleteBatch',
@@ -179,6 +181,7 @@ export const IPC_CHANNELS = {
   EVENT_ENTER_PRIVACY_MODE: 'event:enterPrivacyMode',
   EVENT_EXIT_PRIVACY_MODE: 'event:exitPrivacyMode', // 退出隐私模式（解锁/idle 计时复位）
   EVENT_NAVIGATE: 'navigate', // 托盘菜单 -> 渲染端路由跳转
+  EVENT_IMPORT_LINK: 'event:importLink', // 收到一键导入链接，渲染端经 LOCAL_IMPORT_TAKE_LINK 取走
   EVENT_CORE_VERSION_CHANGED: 'event:coreVersionChanged',
   EVENT_CORE_AUTO_UPDATE_STATUS: 'event:coreAutoUpdateStatus', // 内核自动更新状态变更（staged 待生效 / 跨带提示）
   EVENT_CORE_BASELINE_WARNING: 'event:coreBaselineWarning', // 非官方核 ≤ 随包基线：启动 reconcile 发兼容风险提醒

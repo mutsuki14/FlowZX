@@ -2618,6 +2618,8 @@ export class ProxyManager extends EventEmitter implements IProxyManager {
       // 不排除的话：运行中拨这两个开关 → norm 翻转 → 去抖重启内核断流；而它们本就**需重启 FlowZ 才生效**，
       // 断用户流量换零收益（同 language / restartOnNodeChange 处置）。
       hardwareAcceleration: null,
+      toggleProxyShortcut: null, // 纯界面偏好，不影响内核配置
+      handleImportLinks: null,
       windowEffects: null,
       // Xray 版本列表「含预发布」纯 UI 偏好（只过滤设置页列表，不触发下载、不影响生成）→ 排除出 norm，运行中拨开关不重启断流。
       xrayIncludePrerelease: null,
