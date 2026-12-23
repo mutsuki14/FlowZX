@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.google.material)
     implementation(libs.androidx.work.runtime)
     implementation(libs.snakeyaml.engine)
+    implementation(libs.zxing.embedded)
     implementation(files("libs/libv2ray.aar"))
 
     testImplementation("junit:junit:4.13.2")

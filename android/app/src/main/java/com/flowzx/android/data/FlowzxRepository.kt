@@ -145,6 +145,19 @@ class FlowzxRepository(private val context: Context) {
         }
     }
 
+    /** 扫码、分享或外部链接带来的待确认内容。 */
+    private val _pendingImport = MutableStateFlow<ImportPayload?>(null)
+    val pendingImport: StateFlow<ImportPayload?> = _pendingImport.asStateFlow()
+
+    fun requestImport(text: String) {
+        val payload = ImportPayload.parse(text)
+        if (payload == null) notify("没有识别到订阅地址或节点链接") else _pendingImport.value = payload
+    }
+
+    fun consumeImport() {
+        _pendingImport.value = null
+    }
+
     private val _notices = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     /** 一次性的操作反馈，由界面以 Snackbar 展示。 */
     val notices: SharedFlow<UiNotice> = _notices.asSharedFlow()
@@ -233,6 +246,7 @@ class FlowzxRepository(private val context: Context) {
         userAgent: String
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            _subscriptions.value.find { it.url == url.trim() }?.let { error("该地址已添加为「${it.name}」") }
             val sub = SubscriptionItem(
                 name = name.trim(),
                 url = url.trim(),

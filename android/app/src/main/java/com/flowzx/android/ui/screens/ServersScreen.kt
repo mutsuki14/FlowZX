@@ -1,5 +1,7 @@
 package com.flowzx.android.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
@@ -50,8 +54,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,9 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,11 +80,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.data.ImportPayload
+import com.flowzx.android.data.QrImage
 import com.flowzx.android.data.RegionDetector
 import com.flowzx.android.data.ShareUri
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.ui.components.ConduitCard
+import com.flowzx.android.ui.components.ConduitChip
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.ConfirmDialog
@@ -83,6 +95,8 @@ import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
 import com.flowzx.android.vpn.OutboundBuilder
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
 private class IndexedNode(val node: ServerNode) {
@@ -151,6 +165,32 @@ fun ServersScreen(repository: FlowzxRepository) {
         repository.notify(if (node != null) "已选择 ${node.name}（${node.latencyMs}ms）" else "没有测速成功的节点")
     }
 
+    var importText by remember { mutableStateOf<String?>(null) }
+    var subDraft by remember { mutableStateOf<ImportPayload.Subscription?>(null) }
+    val pendingImport by repository.pendingImport.collectAsState()
+    LaunchedEffect(pendingImport) {
+        when (val p = pendingImport) {
+            is ImportPayload.Subscription -> { showImportUriDialog = false; subDraft = p; showAddSubDialog = true }
+            is ImportPayload.Nodes -> { showAddSubDialog = false; importText = p.links; showImportUriDialog = true }
+            null -> return@LaunchedEffect
+        }
+        repository.consumeImport()
+    }
+    val context = LocalContext.current
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let(repository::requestImport) }
+    val scan = {
+        scanner.launch(
+            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("对准订阅或节点的二维码")
+                .setBeepEnabled(false).setOrientationLocked(false)
+        )
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val text = QrImage.decode(context, uri)
+            if (text != null) repository.requestImport(text) else repository.notify("图片中没有识别到二维码")
+        }
+    }
+
     val groupFiltered = remember(servers, selectedGroup) {
         when (selectedGroup) {
             "ALL" -> servers
@@ -207,9 +247,18 @@ fun ServersScreen(repository: FlowzxRepository) {
                 Text("节点与订阅", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
                 Text("${subscriptions.size} 个订阅 · ${servers.size} 个节点", fontSize = 12.sp, color = c.fgFaint)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
+            Button(
+                onClick = { showAddSubDialog = true },
+                colors = ButtonDefaults.buttonColors(containerColor = c.flow, contentColor = Color.White),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("订阅", fontSize = 13.sp)
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ToolButton("更新", Icons.Rounded.Refresh, c.fgDim, Modifier.weight(1f), {
                         if (!isRefreshingSub && subscriptions.isNotEmpty()) {
                             isRefreshingSub = true
                             scope.launch {
@@ -220,24 +269,14 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 isRefreshingSub = false
                             }
                         }
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "更新全部订阅", tint = c.fgDim, modifier = Modifier.size(19.dp))
-                }
-                IconButton(
-                    onClick = {
+                    })
+            ToolButton("测速", Icons.Rounded.Speed, c.flow, Modifier.weight(1f), {
                         testAll {
                             val ok = repository.servers.value.count { (it.latencyMs ?: 0) > 0 }
                             repository.notify("测速完成：$ok 个可用")
                         }
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = "并发测速", tint = c.flow, modifier = Modifier.size(19.dp))
-                }
-                IconButton(
-                    onClick = {
+                    })
+            ToolButton("选最快", Icons.Rounded.Bolt, c.ok, Modifier.weight(1f), {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         when {
                             servers.isEmpty() -> repository.notify("还没有节点，请先添加订阅或导入链接")
@@ -247,26 +286,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 testAll { pickFastest() }
                             }
                         }
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = "一键优选最快节点", tint = c.ok, modifier = Modifier.size(19.dp))
-                }
-                IconButton(
-                    onClick = { showImportUriDialog = true },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Link, contentDescription = "批量导入链接", tint = c.fgDim, modifier = Modifier.size(19.dp))
-                }
-                Button(
-                    onClick = { showAddSubDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = c.flow, contentColor = Color.White),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text("订阅", fontSize = 12.sp)
-                }
-            }
+                    })
+            ToolButton("扫码", Icons.Rounded.QrCodeScanner, c.fgDim, Modifier.weight(1f), { scan() })
+            ToolButton("导入", Icons.Rounded.Link, c.fgDim, Modifier.weight(1f), { showImportUriDialog = true })
         }
 
         // Concurrent Ping Progress Bar
@@ -274,7 +296,7 @@ fun ServersScreen(repository: FlowzxRepository) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "并发测速中 $pingDone / $pingTotal ...",
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = c.flowHi
                 )
@@ -328,7 +350,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(activeSub.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.fg)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${activeSub.nodeCount} 节点", fontSize = 11.sp, color = c.fgFaint)
+                            Text("${activeSub.nodeCount} 节点", fontSize = 12.sp, color = c.fgFaint)
                         }
                     }
                     Row {
@@ -357,10 +379,10 @@ fun ServersScreen(repository: FlowzxRepository) {
                         val ratio = (used.toFloat() / info.total.toFloat()).coerceIn(0f, 1f)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("已用 ${formatBytes(used)} / ${formatBytes(info.total)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                Text("已用 ${formatBytes(used)} / ${formatBytes(info.total)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
                                 if (info.expire > 0L) {
                                     val days = ((info.expire * 1000L - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
-                                    Text("剩余 ${days} 天", fontSize = 11.sp, color = if (days <= 7) c.warn else c.ok)
+                                    Text("剩余 ${days} 天", fontSize = 12.sp, color = if (days <= 7) c.warn else c.ok)
                                 }
                             }
                             LinearProgressIndicator(
@@ -477,13 +499,20 @@ fun ServersScreen(repository: FlowzxRepository) {
 
     // Add Subscription Dialog
     if (showAddSubDialog) {
-        SubscriptionEditorDialog(
-            initial = null,
-            onDismiss = { showAddSubDialog = false },
-            onConfirm = { name, url, ua ->
-                repository.addSubscription(name, url, ua).map { showAddSubDialog = false }
-            }
-        )
+        key(subDraft) {
+            SubscriptionEditorDialog(
+                initial = null,
+                draft = subDraft,
+                onDismiss = { showAddSubDialog = false; subDraft = null },
+                onConfirm = { name, url, ua ->
+                    repository.addSubscription(name, url, ua).map { count ->
+                        showAddSubDialog = false
+                        subDraft = null
+                        repository.notify("已添加「$name」，共 $count 个节点")
+                    }
+                }
+            )
+        }
     }
 
     // Edit Subscription Dialog
@@ -545,16 +574,16 @@ fun ServersScreen(repository: FlowzxRepository) {
     // Batch URI Import Dialog (Auto-detects Clipboard!)
     if (showImportUriDialog) {
         val clipText = remember { clipboard.getText()?.text ?: "" }
-        var uriText by remember {
-            mutableStateOf(if (clipText.contains("://")) clipText else "")
+        var uriText by remember(importText) {
+            mutableStateOf(importText ?: if (clipText.contains("://")) clipText else "")
         }
         var importError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { showImportUriDialog = false },
+            onDismissRequest = { showImportUriDialog = false; importText = null },
             title = { Text("批量导入分享链接", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("支持多行粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic://", fontSize = 11.sp, color = c.fgFaint)
+                    Text("支持多行粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic://", fontSize = 12.sp, color = c.fgFaint)
                     OutlinedTextField(
                         value = uriText,
                         onValueChange = { uriText = it; importError = null },
@@ -565,6 +594,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(onClick = { showImportUriDialog = false; importText = null; imagePicker.launch("image/*") }) {
+                        Text("从相册图片识别二维码")
+                    }
                 }
             },
             confirmButton = {
@@ -572,14 +604,17 @@ fun ServersScreen(repository: FlowzxRepository) {
                     val count = repository.importBatchUris(uriText)
                     if (count > 0) {
                         showImportUriDialog = false
+                        importText = null
                         repository.notify("已导入 $count 个节点")
+                    } else if (ImportPayload.parse(uriText) is ImportPayload.Subscription) {
+                        repository.requestImport(uriText) // 粘贴的是订阅地址，转到添加订阅
                     } else {
-                        importError = if (ShareUri.isHttpUrl(uriText)) "这是订阅地址，请用「+ 订阅」添加" else "没有识别到节点链接，请检查内容"
+                        importError = "没有识别到节点链接，请检查内容"
                     }
                 }) { Text("导入") }
             },
             dismissButton = {
-                TextButton(onClick = { showImportUriDialog = false }) { Text("取消") }
+                TextButton(onClick = { showImportUriDialog = false; importText = null }) { Text("取消") }
             }
         )
     }
@@ -603,6 +638,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                     if (node.rawUri.isNotBlank()) {
                         ActionRow("复制分享链接", Icons.Rounded.ContentCopy) {
                             clipboard.setText(AnnotatedString(node.rawUri))
+                            repository.notify("已复制分享链接")
                             actionNode = null
                         }
                     }
@@ -647,20 +683,30 @@ fun ServersScreen(repository: FlowzxRepository) {
 }
 
 @Composable
-private fun GroupChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun GroupChip(label: String, selected: Boolean, onClick: () -> Unit) = ConduitChip(label, selected, onClick = onClick)
+
+/** 图标 + 文字的工具按钮，整块可点。 */
+@Composable
+private fun ToolButton(label: String, icon: ImageVector, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalConduitColors.current
-    ConduitPill(
-        text = label,
-        bgColor = if (selected) c.flow else c.surface2,
-        fgColor = if (selected) Color.White else c.fgDim,
-        modifier = Modifier.clickable { onClick() }
-    )
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button) { onClick() }
+            .heightIn(min = 52.dp)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(label, fontSize = 12.sp, color = c.fgDim, maxLines = 1)
+    }
 }
 
 @Composable
 private fun ActionRow(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     tint: Color? = null,
     onClick: () -> Unit
 ) {
@@ -739,20 +785,20 @@ private fun NodeCardItem(
                             ConduitPill(node.protocol.uppercase(), c.flowWeak, c.flowHi)
                         }
                         if (unsupported) ConduitPill("不支持", c.warnWeak, c.warn)
-                        else if (node.latencyMs == ServerNode.LATENCY_FAILED) Text("失败", fontSize = 10.sp, color = c.err)
+                        else if (node.latencyMs == ServerNode.LATENCY_FAILED) Text("失败", fontSize = 12.sp, color = c.err)
                         else node.latencyMs?.let { ms ->
                             SignalBars(ms)
                             Text(
                                 text = "${ms}ms",
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (ms < 120) c.ok else if (ms < 250) c.warn else c.err
                             )
                         }
                     }
                 }
-                IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = c.fgFaint, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onMore) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = c.fgFaint, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -762,12 +808,13 @@ private fun NodeCardItem(
 @Composable
 private fun SubscriptionEditorDialog(
     initial: SubscriptionItem?,
+    draft: ImportPayload.Subscription? = null,
     onDismiss: () -> Unit,
     onConfirm: suspend (String, String, String) -> Result<Unit>
 ) {
     val c = LocalConduitColors.current
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var url by remember { mutableStateOf(initial?.url ?: "") }
+    var name by remember { mutableStateOf(initial?.name ?: draft?.name ?: "") }
+    var url by remember { mutableStateOf(initial?.url ?: draft?.url ?: "") }
     var userAgent by remember { mutableStateOf(initial?.userAgent ?: "") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

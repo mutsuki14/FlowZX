@@ -188,7 +188,7 @@ fun HomeScreen(
                             .clickable { onNavigateServers() },
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text("当前出口节点", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                        Text("当前出口节点", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                         Text(
                             text = selectedNode?.name ?: "未选择节点（点击添加）",
                             fontSize = 16.sp,
@@ -208,10 +208,10 @@ fun HomeScreen(
                                 ConduitPill(selectedNode.protocol.uppercase(), c.flowWeak, c.flowHi)
                                 selectedNode.latencyMs?.let { ms ->
                                     if (ms == ServerNode.LATENCY_FAILED) {
-                                        Text("测速失败", fontSize = 11.sp, color = c.err)
+                                        Text("测速失败", fontSize = 12.sp, color = c.err)
                                     } else {
                                         SignalBars(ms)
-                                        Text("${ms}ms", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                        Text("${ms}ms", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
                                     }
                                 }
                             }
@@ -273,7 +273,7 @@ fun HomeScreen(
 
                 // Proxy Mode Segmented Control
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("代理模式", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                    Text("代理模式", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                     ConduitSegmentedControl(
                         items = ProxyMode.entries,
                         selected = settings.proxyMode,
@@ -283,7 +283,7 @@ fun HomeScreen(
                             repository.setProxyMode(it)
                         }
                     )
-                    Text(settings.proxyMode.desc, fontSize = 11.sp, color = c.fgFaint)
+                    Text(settings.proxyMode.desc, fontSize = 12.sp, color = c.fgFaint)
                 }
             }
         }
@@ -297,7 +297,7 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Rounded.ArrowDownward, null, tint = c.dn, modifier = Modifier.size(14.dp))
-                        Text("下行", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                        Text("下行", fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = formatSpeed(traffic.downSpeedBps),
@@ -306,12 +306,12 @@ fun HomeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = c.dn
                     )
-                    Text("总计 ${formatBytes(traffic.totalDownBytes)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                    Text("总计 ${formatBytes(traffic.totalDownBytes)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Rounded.ArrowUpward, null, tint = c.up, modifier = Modifier.size(14.dp))
-                        Text("上行", fontSize = 11.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                        Text("上行", fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = formatSpeed(traffic.upSpeedBps),
@@ -320,7 +320,7 @@ fun HomeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = c.up
                     )
-                    Text("总计 ${formatBytes(traffic.totalUpBytes)}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                    Text("总计 ${formatBytes(traffic.totalUpBytes)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
                 }
             }
 

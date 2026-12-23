@@ -114,7 +114,7 @@ fun AppPickerDialog(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                                Text(app.packageName, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                                Text(app.packageName, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
                             }
                         }
                     }

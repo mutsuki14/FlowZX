@@ -65,6 +65,7 @@ import com.flowzx.android.model.RuleType
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.ui.components.AppPickerDialog
 import com.flowzx.android.ui.components.ConduitCard
+import com.flowzx.android.ui.components.ConduitChip
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.theme.LocalConduitColors
@@ -270,7 +271,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (rule.note.isNotBlank()) {
-                                    Text(rule.note, fontSize = 11.sp, color = c.fgFaint)
+                                    Text(rule.note, fontSize = 12.sp, color = c.fgFaint)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ConduitPill(RuleType.fromKey(rule.type).label, c.surface3, c.fgDim)
@@ -298,28 +299,25 @@ fun RulesScreen(repository: FlowzxRepository) {
                             ) {
                                 Text(
                                     text = "#${idx + 1}",
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = c.fgFaint,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { repository.moveRule(rule.id, -1) },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = { repository.moveRule(rule.id, -1) }
                                 ) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移", tint = c.fgDim, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移", tint = c.fgDim, modifier = Modifier.size(20.dp))
                                 }
                                 IconButton(
-                                    onClick = { repository.moveRule(rule.id, +1) },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = { repository.moveRule(rule.id, +1) }
                                 ) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移", tint = c.fgDim, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移", tint = c.fgDim, modifier = Modifier.size(20.dp))
                                 }
                                 IconButton(
-                                    onClick = { repository.deleteRule(rule.id) },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = { repository.deleteRule(rule.id) }
                                 ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = c.err, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = c.err, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -396,7 +394,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(preset.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fg)
-                                Text(preset.desc, fontSize = 11.sp, color = c.fgFaint)
+                                Text(preset.desc, fontSize = 12.sp, color = c.fgFaint)
                             }
                         }
                     }
@@ -430,7 +428,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("GeoSite / GeoIP 仅按常见域名近似判断，实际以内核匹配为准。", fontSize = 11.sp, color = c.fgFaint)
+                    Text("GeoSite / GeoIP 仅按常见域名近似判断，实际以内核匹配为准。", fontSize = 12.sp, color = c.fgFaint)
                     if (tested && testInput.isNotBlank()) {
                         if (matched != null) {
                             ConduitPill(
@@ -493,12 +491,7 @@ private fun RuleEditorDialog(
                 ) {
                     RuleType.entries.forEach { t ->
                         val selected = t == ruleType
-                        ConduitPill(
-                            text = t.label,
-                            bgColor = if (selected) c.flow else c.surface2,
-                            fgColor = if (selected) Color.White else c.fgDim,
-                            modifier = Modifier.clickable { ruleType = t }
-                        )
+                        ConduitChip(t.label, selected) { ruleType = t }
                     }
                 }
 
@@ -522,7 +515,7 @@ private fun RuleEditorDialog(
                         Text("从已安装应用选择", fontSize = 12.sp)
                     }
                     if (action != "direct" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        Text("按应用代理或拦截需要 Android 10 及以上，本机仅「直连」有效。", fontSize = 11.sp, color = c.warn)
+                        Text("按应用代理或拦截需要 Android 10 及以上，本机仅「直连」有效。", fontSize = 12.sp, color = c.warn)
                     }
                 }
 
@@ -543,7 +536,7 @@ private fun RuleEditorDialog(
 
                 if (action == "node") {
                     if (usable.isEmpty()) {
-                        Text("暂无可选节点，请先添加订阅或节点。", fontSize = 11.sp, color = c.warn)
+                        Text("暂无可选节点，请先添加订阅或节点。", fontSize = 12.sp, color = c.warn)
                     } else {
                         Text("选择出口节点", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                         Row(
@@ -552,12 +545,7 @@ private fun RuleEditorDialog(
                         ) {
                             usable.forEach { srv ->
                                 val sel = srv.id == targetServerId
-                                ConduitPill(
-                                    text = srv.name,
-                                    bgColor = if (sel) c.flow else c.surface2,
-                                    fgColor = if (sel) Color.White else c.fgDim,
-                                    modifier = Modifier.clickable { targetServerId = srv.id }
-                                )
+                                ConduitChip(srv.name, sel) { targetServerId = srv.id }
                             }
                         }
                     }

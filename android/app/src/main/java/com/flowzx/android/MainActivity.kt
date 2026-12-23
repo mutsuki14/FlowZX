@@ -2,6 +2,7 @@ package com.flowzx.android
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,12 +13,16 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.flowzx.android.data.QrImage
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.ui.FlowzxNavHost
 import com.flowzx.android.ui.theme.FlowzxConduitTheme
 import com.flowzx.android.vpn.FlowzxVpnService
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -32,6 +37,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repository = (application as FlowzxApp).repository
+        if (savedInstanceState == null) handleImport(intent)
 
         setContent {
             val settings by repository.settings.collectAsState()
@@ -52,6 +58,28 @@ class MainActivity : ComponentActivity() {
                     onToggleVpn = { toggleVpn() }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleImport(intent)
+    }
+
+    /** 外部应用传来的内容只交给界面预填，必须由用户确认才会导入。 */
+    private fun handleImport(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val repository = (application as FlowzxApp).repository
+        val image = if (intent.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null
+        when {
+            intent.action == Intent.ACTION_VIEW -> intent.dataString?.let(repository::requestImport)
+            intent.action != Intent.ACTION_SEND -> Unit
+            image != null -> lifecycleScope.launch {
+                val text = QrImage.decode(this@MainActivity, image)
+                if (text != null) repository.requestImport(text) else repository.notify("图片中没有识别到二维码")
+            }
+            else -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(repository::requestImport)
         }
     }
 

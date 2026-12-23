@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +70,7 @@ import com.flowzx.android.model.SubProxyPolicy
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.ui.components.AppPickerDialog
 import com.flowzx.android.ui.components.ConduitCard
-import com.flowzx.android.ui.components.ConduitPill
+import com.flowzx.android.ui.components.ConduitChip
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.ConfirmDialog
 import com.flowzx.android.ui.components.formatBytes
@@ -590,18 +591,13 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (prompt.presets.isNotEmpty()) {
-                        Text("快捷预设", fontSize = 11.sp, color = c.fgFaint)
+                        Text("快捷预设", fontSize = 12.sp, color = c.fgFaint)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             prompt.presets.forEach { (label, presetVal) ->
-                                ConduitPill(
-                                    text = label,
-                                    bgColor = c.flowWeak,
-                                    fgColor = c.flowHi,
-                                    modifier = Modifier.clickable { text = presetVal }
-                                )
+                                ConduitChip(label, text == presetVal) { text = presetVal }
                             }
                         }
                     }
@@ -656,7 +652,7 @@ private fun SettingValueRow(
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.fg)
-        Text(subtitle, fontSize = 11.sp, color = c.fgFaint)
+        Text(subtitle, fontSize = 12.sp, color = c.fgFaint)
         Text(
             text = value,
             fontSize = 12.sp,
@@ -683,7 +679,7 @@ private fun SettingToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.fg)
-            Text(subtitle, fontSize = 11.sp, color = c.fgFaint)
+            Text(subtitle, fontSize = 12.sp, color = c.fgFaint)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }

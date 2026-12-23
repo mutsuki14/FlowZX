@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ import com.flowzx.android.ui.screens.ServersScreen
 import com.flowzx.android.ui.screens.SettingsScreen
 import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 
 private enum class FlowzxTab(val route: String, val label: String, val icon: ImageVector) {
     HOME("home", "首页", Icons.Rounded.Home),
@@ -67,6 +69,16 @@ fun FlowzxNavHost(
                 duration = if (n.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) n.action()
+        }
+    }
+
+    val pendingImport by repository.pendingImport.collectAsState()
+    LaunchedEffect(pendingImport) {
+        if (pendingImport == null) return@LaunchedEffect
+        // 冷启动时 NavHost 尚未设置导航图，直接跳转会崩溃；等首个页面就绪
+        val current = navController.currentBackStackEntryFlow.first()
+        if (current.destination.route != FlowzxTab.SERVERS.route) {
+            navController.navigate(FlowzxTab.SERVERS.route) { launchSingleTop = true }
         }
     }
 

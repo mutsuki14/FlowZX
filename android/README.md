@@ -6,6 +6,8 @@ Native **Kotlin + Jetpack Compose** Android client following FlowZX's **Conduit*
 - **Conduit UI**: 5-tab navigation (Home, Nodes & Subscriptions, Rules, Logs, Settings) with automatic system/light/dark theme switching.
 - **Xray core**: VLESS, VMess, Trojan and Shadowsocks. Hysteria2, TUIC and other nodes the bundled core cannot run are listed as unsupported and refuse to connect; they never fall back to a direct connection.
 - **Subscriptions**: Clash YAML and Base64, scheduled updates, and node identity (selection, pins, custom names, rule targets) preserved across refreshes.
+- **Import**: QR scan, QR from an image, text or image shared from other apps, and `clash://` / `sing-box://` / `sub://` / node links. Nothing is imported without confirmation in the app.
+- **Logs**: filter, search, copy and export; subscription tokens and node links are redacted on export.
 - **Per-app proxy**: allow or bypass lists. Package-name rules that proxy or reject need Android 10+ and disable FakeIP for that connection.
 - **Protocol Parser**: Supports `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` / `hy2://`, `tuic://` share URIs.
 - **Android Native**: `VpnService` TUN lifecycle, foreground status notification, Quick Settings Tile (`FlowzxTileService`), URL latency testing through each node (isolated `:probe` process), and DataStore persistence.
