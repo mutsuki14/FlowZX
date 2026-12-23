@@ -1,5 +1,6 @@
 package com.flowzx.android.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -79,11 +80,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.ImportPayload
 import com.flowzx.android.data.QrImage
 import com.flowzx.android.data.RegionDetector
 import com.flowzx.android.data.ShareUri
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.ServerNode
 import com.flowzx.android.model.SubscriptionItem
 import com.flowzx.android.ui.components.ConduitCard
@@ -106,11 +109,13 @@ private class IndexedNode(val node: ServerNode) {
     val region = RegionDetector.badge(node.name)
 }
 
-private enum class NodeSortMode(val label: String) {
-    DEFAULT("默认"),
-    LATENCY("延迟升序"),
-    NAME("名称 A-Z"),
-    PROTOCOL("协议")
+private enum class NodeSortMode(@StringRes private val labelRes: Int) {
+    DEFAULT(R.string.sort_default),
+    LATENCY(R.string.sort_latency),
+    NAME(R.string.sort_name),
+    PROTOCOL(R.string.sort_protocol);
+
+    val label: String get() = str(labelRes)
 }
 
 @Composable
@@ -162,7 +167,7 @@ fun ServersScreen(repository: FlowzxRepository) {
     }
     val pickFastest = {
         val node = repository.selectFastestServer()
-        repository.notify(if (node != null) "已选择 ${node.name}（${node.latencyMs}ms）" else "没有测速成功的节点")
+        repository.notify(if (node != null) str(R.string.node_selected, node.name, node.latencyMs) else str(R.string.no_tested_node))
     }
 
     var importText by remember { mutableStateOf<String?>(null) }
@@ -180,14 +185,14 @@ fun ServersScreen(repository: FlowzxRepository) {
     val scanner = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let(repository::requestImport) }
     val scan = {
         scanner.launch(
-            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("对准订阅或节点的二维码")
+            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(str(R.string.scan_prompt))
                 .setBeepEnabled(false).setOrientationLocked(false)
         )
     }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             val text = QrImage.decode(context, uri)
-            if (text != null) repository.requestImport(text) else repository.notify("图片中没有识别到二维码")
+            if (text != null) repository.requestImport(text) else repository.notify(str(R.string.image_no_qr))
         }
     }
 
@@ -244,8 +249,8 @@ fun ServersScreen(repository: FlowzxRepository) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("节点与订阅", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
-                Text("${subscriptions.size} 个订阅 · ${servers.size} 个节点", fontSize = 12.sp, color = c.fgFaint)
+                Text(str(R.string.nodes_title), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
+                Text(str(R.string.nodes_summary, subscriptions.size, servers.size), fontSize = 12.sp, color = c.fgFaint)
             }
             Button(
                 onClick = { showAddSubDialog = true },
@@ -253,49 +258,49 @@ fun ServersScreen(repository: FlowzxRepository) {
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text("订阅", fontSize = 13.sp)
+                Text(str(R.string.subscription), fontSize = 13.sp)
             }
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ToolButton("更新", Icons.Rounded.Refresh, c.fgDim, Modifier.weight(1f), {
+            ToolButton(str(R.string.update), Icons.Rounded.Refresh, c.fgDim, Modifier.weight(1f), {
                         if (!isRefreshingSub && subscriptions.isNotEmpty()) {
                             isRefreshingSub = true
                             scope.launch {
                                 val failed = repository.refreshAllSubscriptions()
                                 subError = if (failed.isEmpty()) null
-                                else "更新失败，已保留原有节点：${failed.joinToString("、")}（原因见日志）"
-                                if (failed.isEmpty()) repository.notify("订阅已全部更新")
+                                else str(R.string.subs_update_failed, failed.joinToString())
+                                if (failed.isEmpty()) repository.notify(str(R.string.subs_updated))
                                 isRefreshingSub = false
                             }
                         }
                     })
-            ToolButton("测速", Icons.Rounded.Speed, c.flow, Modifier.weight(1f), {
+            ToolButton(str(R.string.speed_test), Icons.Rounded.Speed, c.flow, Modifier.weight(1f), {
                         testAll {
                             val ok = repository.servers.value.count { (it.latencyMs ?: 0) > 0 }
-                            repository.notify("测速完成：$ok 个可用")
+                            repository.notify(str(R.string.test_done, ok))
                         }
                     })
-            ToolButton("选最快", Icons.Rounded.Bolt, c.ok, Modifier.weight(1f), {
+            ToolButton(str(R.string.pick_fastest), Icons.Rounded.Bolt, c.ok, Modifier.weight(1f), {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         when {
-                            servers.isEmpty() -> repository.notify("还没有节点，请先添加订阅或导入链接")
+                            servers.isEmpty() -> repository.notify(str(R.string.no_nodes_yet))
                             servers.any { (it.latencyMs ?: 0) > 0 } -> pickFastest()
                             else -> {
-                                repository.notify("正在测速，完成后自动选择最快节点")
+                                repository.notify(str(R.string.testing_then_pick))
                                 testAll { pickFastest() }
                             }
                         }
                     })
-            ToolButton("扫码", Icons.Rounded.QrCodeScanner, c.fgDim, Modifier.weight(1f), { scan() })
-            ToolButton("导入", Icons.Rounded.Link, c.fgDim, Modifier.weight(1f), { showImportUriDialog = true })
+            ToolButton(str(R.string.scan), Icons.Rounded.QrCodeScanner, c.fgDim, Modifier.weight(1f), { scan() })
+            ToolButton(str(R.string.import_action), Icons.Rounded.Link, c.fgDim, Modifier.weight(1f), { showImportUriDialog = true })
         }
 
         // Concurrent Ping Progress Bar
         if (isTesting && pingTotal > 0) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "并发测速中 $pingDone / $pingTotal ...",
+                    text = str(R.string.testing_progress, pingDone, pingTotal),
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = c.flowHi
@@ -311,7 +316,7 @@ fun ServersScreen(repository: FlowzxRepository) {
 
         subError?.let { msg ->
             Text(
-                text = "$msg（点按关闭）",
+                text = str(R.string.tap_to_dismiss, msg),
                 fontSize = 12.sp,
                 color = c.err,
                 modifier = Modifier.fillMaxWidth().clickable { subError = null }
@@ -323,12 +328,12 @@ fun ServersScreen(repository: FlowzxRepository) {
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            GroupChip("全部 (${servers.size})", selectedGroup == "ALL") {
+            GroupChip(str(R.string.group_all, servers.size), selectedGroup == "ALL") {
                 selectedGroup = "ALL"; selectedRegion = null
             }
             val manualCount = servers.count { it.subscriptionId == null }
             if (manualCount > 0) {
-                GroupChip("手动 ($manualCount)", selectedGroup == "MANUAL") {
+                GroupChip(str(R.string.group_manual, manualCount), selectedGroup == "MANUAL") {
                     selectedGroup = "MANUAL"; selectedRegion = null
                 }
             }
@@ -350,7 +355,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(activeSub.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.fg)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${activeSub.nodeCount} 节点", fontSize = 12.sp, color = c.fgFaint)
+                            Text(str(R.string.node_count, activeSub.nodeCount), fontSize = 12.sp, color = c.fgFaint)
                         }
                     }
                     Row {
@@ -359,18 +364,18 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 isRefreshingSub = true
                                 scope.launch {
                                     subError = repository.refreshSubscription(activeSub.id).exceptionOrNull()
-                                        ?.let { "「${activeSub.name}」更新失败，已保留原有节点：${it.message}" }
-                                    if (subError == null) repository.notify("「${activeSub.name}」已更新")
+                                        ?.let { str(R.string.sub_update_failed, activeSub.name, it.message) }
+                                    if (subError == null) repository.notify(str(R.string.sub_updated, activeSub.name))
                                     isRefreshingSub = false
                                 }
                             }
-                        }) { Icon(Icons.Rounded.Refresh, "刷新订阅", tint = c.flow, modifier = Modifier.size(18.dp)) }
+                        }) { Icon(Icons.Rounded.Refresh, str(R.string.sub_refresh), tint = c.flow, modifier = Modifier.size(18.dp)) }
                         IconButton(onClick = { editingSub = activeSub }) {
-                            Icon(Icons.Rounded.Edit, "编辑订阅", tint = c.fgDim, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Edit, str(R.string.sub_edit), tint = c.fgDim, modifier = Modifier.size(18.dp))
                         }
                         IconButton(onClick = {
                             confirmDeleteSub = activeSub
-                        }) { Icon(Icons.Rounded.DeleteOutline, "删除订阅", tint = c.err, modifier = Modifier.size(18.dp)) }
+                        }) { Icon(Icons.Rounded.DeleteOutline, str(R.string.sub_delete), tint = c.err, modifier = Modifier.size(18.dp)) }
                     }
                 }
                 activeSub.userInfo?.let { info ->
@@ -379,10 +384,10 @@ fun ServersScreen(repository: FlowzxRepository) {
                         val ratio = (used.toFloat() / info.total.toFloat()).coerceIn(0f, 1f)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("已用 ${formatBytes(used)} / ${formatBytes(info.total)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
+                                Text(str(R.string.sub_used, formatBytes(used), formatBytes(info.total)), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
                                 if (info.expire > 0L) {
                                     val days = ((info.expire * 1000L - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
-                                    Text("剩余 ${days} 天", fontSize = 12.sp, color = if (days <= 7) c.warn else c.ok)
+                                    Text(str(R.string.sub_days_left, days), fontSize = 12.sp, color = if (days <= 7) c.warn else c.ok)
                                 }
                             }
                             LinearProgressIndicator(
@@ -406,7 +411,7 @@ fun ServersScreen(repository: FlowzxRepository) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索节点、协议或地址...", fontSize = 12.sp) },
+                placeholder = { Text(str(R.string.search_nodes), fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(17.dp)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
@@ -414,12 +419,12 @@ fun ServersScreen(repository: FlowzxRepository) {
             IconButton(onClick = { isGridMode = !isGridMode }) {
                 Icon(
                     if (isGridMode) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                    contentDescription = "切换视图",
+                    contentDescription = str(R.string.toggle_view),
                     tint = c.fgDim
                 )
             }
             IconButton(onClick = { confirmClear = true }) {
-                Icon(Icons.Rounded.CleaningServices, contentDescription = "清理失效节点", tint = c.fgDim)
+                Icon(Icons.Rounded.CleaningServices, contentDescription = str(R.string.clear_failed), tint = c.fgDim)
             }
         }
 
@@ -437,7 +442,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                GroupChip("全部地区", selectedRegion == null) { selectedRegion = null }
+                GroupChip(str(R.string.all_regions), selectedRegion == null) { selectedRegion = null }
                 availableRegions.forEach { (region, count) ->
                     GroupChip("$region ($count)", selectedRegion == region) {
                         selectedRegion = if (selectedRegion == region) null else region
@@ -449,9 +454,9 @@ fun ServersScreen(repository: FlowzxRepository) {
         // Nodes List or 2-Column Grid
         if (displayNodes.isEmpty()) {
             ConduitCard {
-                Text("暂无匹配节点", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                Text(str(R.string.no_matching_nodes), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                 Text(
-                    "点击右上角「+ 订阅」添加订阅链接（支持 Clash YAML 与 Base64），或点击链接图标从剪贴板批量导入。",
+                    str(R.string.nodes_empty_hint),
                     fontSize = 12.sp,
                     color = c.fgFaint
                 )
@@ -508,7 +513,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                     repository.addSubscription(name, url, ua).map { count ->
                         showAddSubDialog = false
                         subDraft = null
-                        repository.notify("已添加「$name」，共 $count 个节点")
+                        repository.notify(str(R.string.sub_added, name, count))
                     }
                 }
             )
@@ -530,9 +535,9 @@ fun ServersScreen(repository: FlowzxRepository) {
 
     confirmDeleteSub?.let { sub ->
         ConfirmDialog(
-            title = "删除订阅",
-            text = "将删除「${sub.name}」及其 ${servers.count { it.subscriptionId == sub.id }} 个节点，此操作不能撤销。",
-            confirmLabel = "删除",
+            title = str(R.string.sub_delete),
+            text = str(R.string.sub_delete_confirm, sub.name, servers.count { it.subscriptionId == sub.id }),
+            confirmLabel = str(R.string.delete),
             onDismiss = { confirmDeleteSub = null },
             onConfirm = {
                 repository.deleteSubscription(sub.id)
@@ -547,11 +552,11 @@ fun ServersScreen(repository: FlowzxRepository) {
         val failed = servers.count { it.latencyMs == ServerNode.LATENCY_FAILED }
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("清理失效节点", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.clear_failed), fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    if (failed == 0) "没有测速失败的节点。请先测速，未测速的节点不会被清理。"
-                    else "将删除全部分组中测速失败的 $failed 个节点，未测速的节点会保留。若当前网络异常，建议重新测速后再清理。"
+                    if (failed == 0) str(R.string.clear_failed_none)
+                    else str(R.string.clear_failed_confirm, failed)
                 )
             },
             confirmButton = {
@@ -562,11 +567,11 @@ fun ServersScreen(repository: FlowzxRepository) {
                             repository.clearUnreachableServers()
                             confirmClear = false
                         }
-                    ) { Text("删除 $failed 个") }
+                    ) { Text(str(R.string.delete_count, failed)) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text(if (failed > 0) "取消" else "知道了") }
+                TextButton(onClick = { confirmClear = false }) { Text(if (failed > 0) str(R.string.cancel) else str(R.string.got_it)) }
             }
         )
     }
@@ -580,22 +585,22 @@ fun ServersScreen(repository: FlowzxRepository) {
         var importError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showImportUriDialog = false; importText = null },
-            title = { Text("批量导入分享链接", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.import_title), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("支持多行粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic://", fontSize = 12.sp, color = c.fgFaint)
+                    Text(str(R.string.import_formats), fontSize = 12.sp, color = c.fgFaint)
                     OutlinedTextField(
                         value = uriText,
                         onValueChange = { uriText = it; importError = null },
                         isError = importError != null,
                         supportingText = importError?.let { { Text(it) } },
-                        label = { Text("分享链接（每行一条）") },
+                        label = { Text(str(R.string.import_label)) },
                         singleLine = false,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
                     )
                     TextButton(onClick = { showImportUriDialog = false; importText = null; imagePicker.launch("image/*") }) {
-                        Text("从相册图片识别二维码")
+                        Text(str(R.string.qr_from_gallery))
                     }
                 }
             },
@@ -605,16 +610,16 @@ fun ServersScreen(repository: FlowzxRepository) {
                     if (count > 0) {
                         showImportUriDialog = false
                         importText = null
-                        repository.notify("已导入 $count 个节点")
+                        repository.notify(str(R.string.nodes_imported_count, count))
                     } else if (ImportPayload.parse(uriText) is ImportPayload.Subscription) {
                         repository.requestImport(uriText) // 粘贴的是订阅地址，转到添加订阅
                     } else {
-                        importError = "没有识别到节点链接，请检查内容"
+                        importError = str(R.string.import_no_links)
                     }
-                }) { Text("导入") }
+                }) { Text(str(R.string.import_action)) }
             },
             dismissButton = {
-                TextButton(onClick = { showImportUriDialog = false; importText = null }) { Text("取消") }
+                TextButton(onClick = { showImportUriDialog = false; importText = null }) { Text(str(R.string.cancel)) }
             }
         )
     }
@@ -627,32 +632,32 @@ fun ServersScreen(repository: FlowzxRepository) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutboundBuilder.problem(node)?.let { Text(it, fontSize = 12.sp, color = c.warn) }
-                    ActionRow("单节点测速", Icons.Rounded.Speed) {
+                    ActionRow(str(R.string.test_node), Icons.Rounded.Speed) {
                         scope.launch { repository.testSingleLatency(node.id) }
                         actionNode = null
                     }
-                    ActionRow(if (node.pinned) "取消置顶收藏" else "置顶收藏 ⭐", Icons.Rounded.PushPin) {
+                    ActionRow(if (node.pinned) str(R.string.unpin) else str(R.string.pin), Icons.Rounded.PushPin) {
                         repository.togglePinServer(node.id)
                         actionNode = null
                     }
                     if (node.rawUri.isNotBlank()) {
-                        ActionRow("复制分享链接", Icons.Rounded.ContentCopy) {
+                        ActionRow(str(R.string.copy_link), Icons.Rounded.ContentCopy) {
                             clipboard.setText(AnnotatedString(node.rawUri))
-                            repository.notify("已复制分享链接")
+                            repository.notify(str(R.string.link_copied))
                             actionNode = null
                         }
                     }
-                    ActionRow("重命名节点", Icons.Rounded.Edit) {
+                    ActionRow(str(R.string.node_rename), Icons.Rounded.Edit) {
                         renameNode = node
                         actionNode = null
                     }
-                    ActionRow("删除节点", Icons.Rounded.DeleteOutline, tint = c.err) {
+                    ActionRow(str(R.string.node_delete), Icons.Rounded.DeleteOutline, tint = c.err) {
                         repository.deleteServer(node.id)
                         actionNode = null
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { actionNode = null }) { Text("关闭") } }
+            confirmButton = { TextButton(onClick = { actionNode = null }) { Text(str(R.string.close)) } }
         )
     }
 
@@ -661,12 +666,12 @@ fun ServersScreen(repository: FlowzxRepository) {
         var newName by remember { mutableStateOf(node.name) }
         AlertDialog(
             onDismissRequest = { renameNode = null },
-            title = { Text("重命名节点", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.node_rename), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("节点名称") },
+                    label = { Text(str(R.string.node_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -675,9 +680,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                 Button(onClick = {
                     repository.renameServer(node.id, newName)
                     renameNode = null
-                }) { Text("保存") }
+                }) { Text(str(R.string.save)) }
             },
-            dismissButton = { TextButton(onClick = { renameNode = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { renameNode = null }) { Text(str(R.string.cancel)) } }
         )
     }
 }
@@ -784,8 +789,8 @@ private fun NodeCardItem(
                         if (!compact) {
                             ConduitPill(node.protocol.uppercase(), c.flowWeak, c.flowHi)
                         }
-                        if (unsupported) ConduitPill("不支持", c.warnWeak, c.warn)
-                        else if (node.latencyMs == ServerNode.LATENCY_FAILED) Text("失败", fontSize = 12.sp, color = c.err)
+                        if (unsupported) ConduitPill(str(R.string.unsupported), c.warnWeak, c.warn)
+                        else if (node.latencyMs == ServerNode.LATENCY_FAILED) Text(str(R.string.failed), fontSize = 12.sp, color = c.err)
                         else node.latencyMs?.let { ms ->
                             SignalBars(ms)
                             Text(
@@ -798,7 +803,7 @@ private fun NodeCardItem(
                     }
                 }
                 IconButton(onClick = onMore) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = c.fgFaint, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.MoreVert, contentDescription = str(R.string.more_actions), tint = c.fgFaint, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -822,27 +827,27 @@ private fun SubscriptionEditorDialog(
 
     AlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
-        title = { Text(if (initial == null) "添加订阅" else "编辑订阅", fontWeight = FontWeight.Bold) },
+        title = { Text(if (initial == null) str(R.string.sub_add) else str(R.string.sub_edit), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("订阅名称") },
+                    label = { Text(str(R.string.sub_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("订阅地址 (URL)") },
+                    label = { Text(str(R.string.sub_url)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = userAgent,
                     onValueChange = { userAgent = it },
-                    label = { Text("自定义 User-Agent（可选）") },
+                    label = { Text(str(R.string.sub_ua)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -854,22 +859,22 @@ private fun SubscriptionEditorDialog(
                 enabled = !loading && name.isNotBlank() && url.isNotBlank(),
                 onClick = {
                     if (!ShareUri.isHttpUrl(url)) {
-                        error = "订阅地址必须以 http:// 或 https:// 开头"
+                        error = str(R.string.sub_url_invalid)
                         return@Button
                     }
                     loading = true
                     error = null
                     scope.launch {
-                        onConfirm(name, url, userAgent).onFailure { error = "添加失败：${it.message}" }
+                        onConfirm(name, url, userAgent).onFailure { error = str(R.string.sub_add_failed, it.message) }
                         loading = false
                     }
                 }
             ) {
-                Text(if (loading) "处理中..." else if (initial == null) "添加并更新" else "保存修改")
+                Text(if (loading) str(R.string.processing) else if (initial == null) str(R.string.sub_add_update) else str(R.string.save_changes))
             }
         },
         dismissButton = {
-            OutlinedButton(enabled = !loading, onClick = onDismiss) { Text("取消") }
+            OutlinedButton(enabled = !loading, onClick = onDismiss) { Text(str(R.string.cancel)) }
         }
     )
 }

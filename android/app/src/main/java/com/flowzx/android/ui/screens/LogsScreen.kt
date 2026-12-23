@@ -1,5 +1,6 @@
 package com.flowzx.android.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,16 +34,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.LogExport
+import com.flowzx.android.i18n.str
 import com.flowzx.android.ui.components.ConduitCard
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.theme.LocalConduitColors
 
-private enum class LogFilter(val label: String, val levels: Set<String>?) {
-    ALL("全部", null),
-    WARN("警告及错误", setOf("WARN", "ERROR")),
-    ERROR("仅错误", setOf("ERROR"))
+private enum class LogFilter(@StringRes private val labelRes: Int, val levels: Set<String>?) {
+    ALL(R.string.all, null),
+    WARN(R.string.log_warn, setOf("WARN", "ERROR")),
+    ERROR(R.string.log_error, setOf("ERROR"));
+
+    val label: String get() = str(labelRes)
 }
 
 @Composable
@@ -70,19 +75,19 @@ fun LogsScreen(repository: FlowzxRepository) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("运行日志", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
-                Text("${visible.size} / ${logs.size} 条记录", fontSize = 12.sp, color = c.fgFaint)
+                Text(str(R.string.logs_title), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
+                Text(str(R.string.log_count, visible.size, logs.size), fontSize = 12.sp, color = c.fgFaint)
             }
             IconButton(enabled = visible.isNotEmpty(), onClick = {
                 clipboard.setText(AnnotatedString(LogExport.format(visible)))
-                repository.notify("已复制 ${visible.size} 条日志")
-            }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = c.fgDim) }
+                repository.notify(str(R.string.logs_copied, visible.size))
+            }) { Icon(Icons.Rounded.ContentCopy, contentDescription = str(R.string.copy_logs), tint = c.fgDim) }
             IconButton(enabled = visible.isNotEmpty(), onClick = {
                 runCatching { LogExport.share(context, visible) }
-                    .onFailure { repository.notify("导出失败：${it.message}") }
-            }) { Icon(Icons.Rounded.Share, contentDescription = "导出日志", tint = c.fgDim) }
+                    .onFailure { repository.notify(str(R.string.export_failed, it.message)) }
+            }) { Icon(Icons.Rounded.Share, contentDescription = str(R.string.export_logs), tint = c.fgDim) }
             IconButton(onClick = { repository.clearLogs() }) {
-                Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空日志", tint = c.fgDim)
+                Icon(Icons.Rounded.DeleteSweep, contentDescription = str(R.string.clear_logs), tint = c.fgDim)
             }
         }
 
@@ -95,14 +100,14 @@ fun LogsScreen(repository: FlowzxRepository) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("搜索日志", fontSize = 13.sp) },
+            placeholder = { Text(str(R.string.search_logs), fontSize = 13.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
         ConduitCard(modifier = Modifier.weight(1f)) {
             if (visible.isEmpty()) {
-                Text(if (logs.isEmpty()) "还没有日志" else "没有符合条件的日志", fontSize = 13.sp, color = c.fgFaint)
+                Text(if (logs.isEmpty()) str(R.string.no_logs) else str(R.string.no_matching_logs), fontSize = 13.sp, color = c.fgFaint)
             }
             SelectionContainer {
                 LazyColumn(

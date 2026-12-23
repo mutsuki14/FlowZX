@@ -8,6 +8,8 @@ Native **Kotlin + Jetpack Compose** Android client following FlowZX's **Conduit*
 - **Subscriptions**: Clash YAML and Base64, scheduled updates, and node identity (selection, pins, custom names, rule targets) preserved across refreshes.
 - **Import**: QR scan, QR from an image, text or image shared from other apps, and `clash://` / `sing-box://` / `sub://` / node links. Nothing is imported without confirmation in the app.
 - **Logs**: filter, search, copy and export; subscription tokens and node links are redacted on export.
+- **Automatic failover** (off by default): while connected with the screen on, checks the current node every minute and switches to a working node after three failures in a row, pinned nodes first.
+- **Languages**: Simplified and Traditional Chinese, English, Russian and Persian. Follows the system or can be set in Settings; other system languages show English.
 - **Per-app proxy**: allow or bypass lists. Package-name rules that proxy or reject need Android 10+ and disable FakeIP for that connection.
 - **Protocol Parser**: Supports `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` / `hy2://`, `tuic://` share URIs.
 - **Android Native**: `VpnService` TUN lifecycle, foreground status notification, Quick Settings Tile (`FlowzxTileService`), URL latency testing through each node (isolated `:probe` process), and DataStore persistence.

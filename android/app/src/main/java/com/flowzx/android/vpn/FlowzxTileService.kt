@@ -8,6 +8,8 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.flowzx.android.FlowzxApp
 import com.flowzx.android.MainActivity
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.ConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,10 +87,10 @@ class FlowzxTileService : TileService() {
         }
         tile.label = "FlowZX"
         val subtitle = when (state) {
-            ConnectionState.CONNECTED -> node ?: "已连接"
-            ConnectionState.CONNECTING -> "正在连接..."
-            ConnectionState.ERROR -> "连接失败"
-            ConnectionState.DISCONNECTED -> node ?: "未连接"
+            ConnectionState.CONNECTED -> node ?: str(R.string.connected)
+            ConnectionState.CONNECTING -> str(R.string.connecting)
+            ConnectionState.ERROR -> str(R.string.connect_failed)
+            ConnectionState.DISCONNECTED -> node ?: str(R.string.disconnected)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = subtitle
         tile.contentDescription = "FlowZX $subtitle"

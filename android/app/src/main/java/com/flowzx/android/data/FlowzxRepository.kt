@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.LogEntry
@@ -97,7 +99,7 @@ class FlowzxRepository(private val context: Context) {
             try {
                 loadPersisted()
             } catch (e: Exception) {
-                appendLog("ERROR", "读取本地数据失败：${e.message}")
+                appendLog("ERROR", str(R.string.load_failed, e.message))
             } finally {
                 loaded.complete(Unit)
             }
@@ -151,7 +153,7 @@ class FlowzxRepository(private val context: Context) {
 
     fun requestImport(text: String) {
         val payload = ImportPayload.parse(text)
-        if (payload == null) notify("没有识别到订阅地址或节点链接") else _pendingImport.value = payload
+        if (payload == null) notify(str(R.string.import_unrecognized)) else _pendingImport.value = payload
     }
 
     fun consumeImport() {
@@ -170,7 +172,7 @@ class FlowzxRepository(private val context: Context) {
     fun selectServer(serverId: String): Boolean {
         val node = _servers.value.find { it.id == serverId } ?: return false
         OutboundBuilder.problem(node)?.let {
-            notify("无法使用 ${node.name}：$it")
+            notify(str(R.string.node_unusable, node.name, it))
             return false
         }
         _selectedServerId.value = serverId
@@ -246,7 +248,7 @@ class FlowzxRepository(private val context: Context) {
         userAgent: String
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            _subscriptions.value.find { it.url == url.trim() }?.let { error("该地址已添加为「${it.name}」") }
+            _subscriptions.value.find { it.url == url.trim() }?.let { error(str(R.string.sub_duplicate, it.name)) }
             val sub = SubscriptionItem(
                 name = name.trim(),
                 url = url.trim(),
@@ -274,7 +276,7 @@ class FlowzxRepository(private val context: Context) {
         runCatching {
             val sub = _subscriptions.value.find { it.id == subId } ?: error("Subscription not found")
             val (nodes, userInfo) = fetchSubscriptionNodes(sub)
-            if (_subscriptions.value.none { it.id == subId }) error("订阅已删除")
+            if (_subscriptions.value.none { it.id == subId }) error(str(R.string.sub_deleted))
             _servers.update { current ->
                 val (old, others) = current.partition { it.subscriptionId == subId }
                 others + NodeReconciler.reconcile(old, nodes)
@@ -290,7 +292,7 @@ class FlowzxRepository(private val context: Context) {
             appendLog("INFO", "Refreshed '${sub.name}': ${nodes.size} nodes")
             persist()
             nodes.size
-        }.onFailure { appendLog("WARN", "订阅更新失败，已保留原有节点：${it.message}") }
+        }.onFailure { appendLog("WARN", str(R.string.sub_update_failed_log, it.message)) }
     }
 
     /** 逐个刷新，返回失败的订阅名称。 */
@@ -377,7 +379,7 @@ class FlowzxRepository(private val context: Context) {
         _servers.update { list -> list.filterNot { it.id == serverId } }
         ensureSelection()
         persist()
-        notify("已删除节点 ${node.name}", "撤销") {
+        notify(str(R.string.node_deleted, node.name), str(R.string.undo)) {
             _servers.update { list ->
                 if (list.any { it.id == serverId }) list
                 else list.toMutableList().apply { add(index.coerceAtMost(size), node) }
@@ -423,7 +425,7 @@ class FlowzxRepository(private val context: Context) {
         val rule = _rules.value[index]
         _rules.update { list -> list.filterNot { it.id == ruleId } }
         persist()
-        notify("已删除规则 ${rule.value}", "撤销") {
+        notify(str(R.string.rule_deleted, rule.value), str(R.string.undo)) {
             _rules.update { list ->
                 if (list.any { it.id == ruleId }) list
                 else list.toMutableList().apply { add(index.coerceAtMost(size), rule) }
@@ -519,6 +521,9 @@ class FlowzxRepository(private val context: Context) {
         return DelayProbe.measure(context, node, _settings.value.speedTestUrl) ?: ServerNode.LATENCY_FAILED
     }
 
+    /** 只探测、不改动节点的测速结果。阻塞调用；不可用返回 null。 */
+    fun probe(node: ServerNode): Int? = measure(node)?.takeIf { it != ServerNode.LATENCY_FAILED }
+
     private fun parseUserInfoHeader(header: String?): SubscriptionUserInfo? {
         if (header.isNullOrBlank()) return null
         val map = mutableMapOf<String, Long>()
@@ -545,7 +550,7 @@ class FlowzxRepository(private val context: Context) {
         return when (settings.subProxyPolicy) {
             SubProxyPolicy.DIRECT -> download(sub, Proxy.NO_PROXY)
             SubProxyPolicy.PROXY ->
-                if (connected) download(sub, viaVpn) else error("订阅设置为经代理更新，请先连接 VPN")
+                if (connected) download(sub, viaVpn) else error(str(R.string.sub_needs_vpn))
             SubProxyPolicy.FOLLOW -> try {
                 download(sub, Proxy.NO_PROXY)
             } catch (e: Exception) {
@@ -568,7 +573,7 @@ class FlowzxRepository(private val context: Context) {
             val userInfo = parseUserInfoHeader(conn.getHeaderField("Subscription-UserInfo"))
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val nodes = ProtocolParser.parseSubscriptionPayload(body, sub.id)
-            if (nodes.isEmpty()) error("订阅内容中没有可识别的节点")
+            if (nodes.isEmpty()) error(str(R.string.sub_no_nodes))
             nodes to userInfo
         } finally {
             conn.disconnect()

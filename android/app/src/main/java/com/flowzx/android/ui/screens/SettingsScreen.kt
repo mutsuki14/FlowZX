@@ -59,10 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowzx.android.BuildConfig
+import com.flowzx.android.R
 import com.flowzx.android.data.AppUpdater
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.ReleaseUpdateInfo
 import com.flowzx.android.data.ShareUri
+import com.flowzx.android.i18n.AppLanguage
+import com.flowzx.android.i18n.I18n
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.LogLevel
 import com.flowzx.android.model.PerAppMode
@@ -114,31 +118,43 @@ fun SettingsScreen(repository: FlowzxRepository) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("设置", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
+        Text(str(R.string.tab_settings), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
 
         // 1. 外观主题
         ConduitCard {
-            SectionTitle("外观主题", Icons.Rounded.Palette)
+            SectionTitle(str(R.string.appearance), Icons.Rounded.Palette)
             ConduitSegmentedControl(
                 items = ThemeMode.entries,
                 selected = settings.themeMode,
                 labelOf = { it.label },
                 onSelect = { repository.setThemeMode(it) }
             )
+            HorizontalDivider(color = c.hair)
+            Text(str(R.string.language), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppLanguage.entries.forEach { lang ->
+                    ConduitChip(lang.nativeName.ifEmpty { str(R.string.follow_system) }, I18n.language == lang) {
+                        I18n.select(context, lang)
+                    }
+                }
+            }
         }
 
         // 2. DNS 设置（对齐 PC 版可自定义 DNS）
         ConduitCard {
-            SectionTitle("DNS 设置", Icons.Rounded.Dns)
+            SectionTitle(str(R.string.dns_settings), Icons.Rounded.Dns)
 
             SettingValueRow(
-                title = "远程 / 代理 DNS",
-                subtitle = "用于解析海外及代理域名（支持 DoH / TCP / UDP，可自定义端口）",
+                title = str(R.string.dns_remote),
+                subtitle = str(R.string.dns_remote_desc),
                 value = settings.remoteDns,
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "远程 / 代理 DNS",
-                        label = "DNS 服务器地址",
+                        title = str(R.string.dns_remote),
+                        label = str(R.string.dns_address),
                         initial = settings.remoteDns,
                         presets = listOf(
                             "Cloudflare DoH" to "https://1.1.1.1/dns-query",
@@ -155,18 +171,18 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingValueRow(
-                title = "直连 / 国内 DNS",
-                subtitle = "用于解析国内直连域名（支持 DoH / DoQ / TCP / UDP，可自定义端口）",
+                title = str(R.string.dns_direct),
+                subtitle = str(R.string.dns_direct_desc),
                 value = settings.directDns,
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "直连 / 国内 DNS",
-                        label = "DNS 服务器地址",
+                        title = str(R.string.dns_direct),
+                        label = str(R.string.dns_address),
                         initial = settings.directDns,
                         presets = listOf(
-                            "阿里 DoH" to "https://223.5.5.5/dns-query",
-                            "腾讯 DoH" to "https://doh.pub/dns-query",
-                            "阿里 UDP" to "223.5.5.5"
+                            str(R.string.dns_ali_doh) to "https://223.5.5.5/dns-query",
+                            str(R.string.dns_tencent_doh) to "https://doh.pub/dns-query",
+                            str(R.string.dns_ali_udp) to "223.5.5.5"
                         ),
                         validate = { DnsAddress.error(it, viaProxy = false) },
                         onSave = { v ->
@@ -178,8 +194,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "启用 FakeIP",
-                subtitle = "使用虚拟 IP 池加速 DNS 响应并减少泄漏",
+                title = str(R.string.fakeip),
+                subtitle = str(R.string.fakeip_desc),
                 checked = settings.fakeIpEnabled,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(fakeIpEnabled = enabled) }
@@ -188,8 +204,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "DNS 域名嗅探 (Sniffing)",
-                subtitle = "从 TLS SNI / HTTP Host 提取真实域名用于规则匹配",
+                title = str(R.string.sniffing),
+                subtitle = str(R.string.sniffing_desc),
                 checked = settings.dnsSniffing,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(dnsSniffing = enabled) }
@@ -199,18 +215,18 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 3. TUN 与网络设置
         ConduitCard {
-            SectionTitle("TUN 与网络", Icons.Rounded.Router)
+            SectionTitle(str(R.string.tun_network), Icons.Rounded.Router)
 
             SettingValueRow(
                 title = "TUN MTU",
-                subtitle = "虚拟网卡最大传输单元（默认 9000，兼容性问题可改 1500）",
+                subtitle = str(R.string.mtu_desc),
                 value = settings.mtu.toString(),
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "自定义 TUN MTU",
+                        title = str(R.string.mtu_custom),
                         label = "MTU (576 - 65535)",
                         initial = settings.mtu.toString(),
-                        presets = listOf("9000 (默认)" to "9000", "1500" to "1500", "1420" to "1420"),
+                        presets = listOf(str(R.string.mtu_default) to "9000", "1500" to "1500", "1420" to "1420"),
                         numericOnly = true,
                         onSave = { v ->
                             v.toIntOrNull()?.coerceIn(576, 65535)?.let { mtu ->
@@ -223,15 +239,15 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingValueRow(
-                title = "本地混合代理端口 (Mixed Port)",
-                subtitle = "同时提供 HTTP / SOCKS5 本地入站端口",
+                title = str(R.string.mixed_port),
+                subtitle = str(R.string.mixed_port_desc),
                 value = settings.mixedPort.toString(),
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "本地混合代理端口",
-                        label = "端口号 (1024 - 65535)",
+                        title = str(R.string.mixed_port_title),
+                        label = str(R.string.port_range),
                         initial = settings.mixedPort.toString(),
-                        presets = listOf("7890 (默认)" to "7890", "10808" to "10808", "2080" to "2080"),
+                        presets = listOf(str(R.string.port_default) to "7890", "10808" to "10808", "2080" to "2080"),
                         numericOnly = true,
                         onSave = { v ->
                             v.toIntOrNull()?.coerceIn(1024, 65535)?.let { port ->
@@ -244,8 +260,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "允许局域网共享 (Allow LAN)",
-                subtitle = "允许同局域网设备通过本地混合端口连接",
+                title = str(R.string.allow_lan),
+                subtitle = str(R.string.allow_lan_desc),
                 checked = settings.allowLan,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(allowLan = enabled) }
@@ -254,8 +270,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "开机自启 VPN",
-                subtitle = "手机开机完成后自动连接 FlowZX（需已授予 VPN 权限）",
+                title = str(R.string.boot_start),
+                subtitle = str(R.string.boot_start_desc),
                 checked = settings.autoStartOnBoot,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(autoStartOnBoot = enabled) }
@@ -264,8 +280,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "分应用代理 (Per-App VPN)",
-                subtitle = "仅代理或绕过指定应用",
+                title = str(R.string.per_app),
+                subtitle = str(R.string.per_app_desc),
                 checked = settings.perAppProxyEnabled,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(perAppProxyEnabled = enabled) }
@@ -279,18 +295,18 @@ fun SettingsScreen(repository: FlowzxRepository) {
                     onSelect = { m -> repository.updateSettings { it.copy(perAppMode = m) } }
                 )
                 SettingValueRow(
-                    title = "选择应用",
+                    title = str(R.string.choose_apps),
                     subtitle = if (settings.perAppMode == PerAppMode.ONLY && settings.perAppPackages.isEmpty())
-                        "尚未选择应用，当前无法连接" else "点按修改",
-                    value = "已选 ${settings.perAppPackages.size} 个",
+                        str(R.string.per_app_empty) else str(R.string.tap_to_change),
+                    value = str(R.string.apps_selected, settings.perAppPackages.size),
                     onClick = { showAppPicker = true }
                 )
             }
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "绕过局域网地址",
-                subtitle = "私有网段直连，不进入 TUN 隧道",
+                title = str(R.string.bypass_lan),
+                subtitle = str(R.string.bypass_lan_desc),
                 checked = settings.bypassLan,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(bypassLan = enabled) }
@@ -299,8 +315,8 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingToggleRow(
-                title = "启用 IPv6 路由",
-                subtitle = "为 TUN 接口分配 IPv6 地址与默认路由",
+                title = str(R.string.ipv6),
+                subtitle = str(R.string.ipv6_desc),
                 checked = settings.ipv6Enabled,
                 onCheckedChange = { enabled ->
                     repository.updateSettings { it.copy(ipv6Enabled = enabled) }
@@ -310,10 +326,10 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 4. 订阅与测速
         ConduitCard {
-            SectionTitle("订阅与测速", Icons.Rounded.CloudDownload)
+            SectionTitle(str(R.string.subs_and_test), Icons.Rounded.CloudDownload)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("订阅更新代理策略", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                Text(str(R.string.sub_policy), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
                 ConduitSegmentedControl(
                     items = SubProxyPolicy.entries,
                     selected = settings.subProxyPolicy,
@@ -324,12 +340,12 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingValueRow(
-                title = "全局默认 User-Agent",
-                subtitle = "拉取订阅时的默认 UA（单订阅可单独覆盖）",
+                title = str(R.string.default_ua),
+                subtitle = str(R.string.default_ua_desc),
                 value = settings.defaultUserAgent,
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "全局默认 User-Agent",
+                        title = str(R.string.default_ua),
                         label = "User-Agent",
                         initial = settings.defaultUserAgent,
                         presets = listOf(
@@ -345,13 +361,13 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             SettingValueRow(
-                title = "延迟测速 URL",
-                subtitle = "URL-Test / 节点测速使用的探测地址",
+                title = str(R.string.test_url),
+                subtitle = str(R.string.test_url_desc),
                 value = settings.speedTestUrl,
                 onClick = {
                     editPrompt = TextEditPrompt(
-                        title = "延迟测速 URL",
-                        label = "HTTP 204 探测地址",
+                        title = str(R.string.test_url),
+                        label = str(R.string.test_url_label),
                         initial = settings.speedTestUrl,
                         presets = listOf(
                             "Google 204" to "https://www.gstatic.com/generate_204",
@@ -360,7 +376,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         ),
                         validate = { v ->
                             if (ShareUri.isHttpUrl(v)) null
-                            else "请输入 http:// 或 https:// 开头的完整地址"
+                            else str(R.string.url_invalid)
                         },
                         onSave = { v ->
                             if (v.isNotBlank()) repository.updateSettings { it.copy(speedTestUrl = v.trim()) }
@@ -371,22 +387,32 @@ fun SettingsScreen(repository: FlowzxRepository) {
             HorizontalDivider(color = c.hair)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("自动更新订阅间隔", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                Text(str(R.string.auto_update_interval), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
                 ConduitSegmentedControl(
                     items = listOf(0, 6, 12, 24),
                     selected = settings.autoUpdateHours,
-                    labelOf = { if (it == 0) "关闭" else "${it}h" },
+                    labelOf = { if (it == 0) str(R.string.never) else "${it}h" },
                     onSelect = { h -> repository.updateSettings { it.copy(autoUpdateHours = h) } }
                 )
             }
+            HorizontalDivider(color = c.hair)
+
+            SettingToggleRow(
+                title = str(R.string.failover),
+                subtitle = str(R.string.failover_desc),
+                checked = settings.autoFailover,
+                onCheckedChange = { enabled ->
+                    repository.updateSettings { it.copy(autoFailover = enabled) }
+                }
+            )
         }
 
         // 5. 内核与日志
         ConduitCard {
-            SectionTitle("内核与日志", Icons.Rounded.Memory)
+            SectionTitle(str(R.string.core_logs), Icons.Rounded.Memory)
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("日志级别", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                Text(str(R.string.log_level), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.fg)
                 ConduitSegmentedControl(
                     items = LogLevel.entries,
                     selected = settings.logLevel,
@@ -398,9 +424,9 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
         // 6. 关于 & 重置
         ConduitCard {
-            SectionTitle("关于 FlowZX for Android", Icons.Rounded.Info)
+            SectionTitle(str(R.string.about), Icons.Rounded.Info)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("版本", fontSize = 13.sp, color = c.fgDim)
+                Text(str(R.string.version), fontSize = 13.sp, color = c.fgDim)
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}",
                     fontSize = 13.sp,
@@ -410,7 +436,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("内核架构", fontSize = 13.sp, color = c.fgDim)
+                Text(str(R.string.core), fontSize = 13.sp, color = c.fgDim)
                 Text("Xray", fontSize = 13.sp, color = c.flowHi, fontWeight = FontWeight.Medium)
             }
             updateStatusMsg?.let { msg ->
@@ -430,11 +456,11 @@ fun SettingsScreen(repository: FlowzxRepository) {
                                 if (info.hasUpdate) {
                                     updateInfo = info
                                 } else {
-                                    updateStatusMsg = "已是最新版本 (v${BuildConfig.VERSION_NAME})"
+                                    updateStatusMsg = str(R.string.up_to_date, BuildConfig.VERSION_NAME)
                                 }
                             }
                             .onFailure { err ->
-                                updateStatusMsg = "检查更新失败：${err.message}"
+                                updateStatusMsg = str(R.string.update_check_failed, err.message)
                             }
                         isCheckingUpdate = false
                     }
@@ -442,7 +468,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
             ) {
                 Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
-                Text(if (isCheckingUpdate) "正在检查更新..." else "检查更新", fontSize = 13.sp)
+                Text(if (isCheckingUpdate) str(R.string.checking_update) else str(R.string.check_update), fontSize = 13.sp)
             }
             HorizontalDivider(color = c.hair)
             OutlinedButton(
@@ -451,7 +477,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                     confirmReset = true
                 }
             ) {
-                Text("恢复默认设置", color = c.err, fontSize = 13.sp)
+                Text(str(R.string.reset_settings), color = c.err, fontSize = 13.sp)
             }
         }
 
@@ -462,12 +488,12 @@ fun SettingsScreen(repository: FlowzxRepository) {
     updateInfo?.let { info ->
         AlertDialog(
             onDismissRequest = { if (!isDownloadingApk) updateInfo = null },
-            title = { Text("发现新版本 v${info.version}", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.new_version, info.version), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "当前版本：v${BuildConfig.VERSION_NAME}" +
-                            if (info.apkSizeBytes > 0L) " · 安装包 ${formatBytes(info.apkSizeBytes)}" else "",
+                        text = str(R.string.current_version, BuildConfig.VERSION_NAME) +
+                            if (info.apkSizeBytes > 0L) str(R.string.package_size, formatBytes(info.apkSizeBytes)) else "",
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         color = c.fgDim
@@ -483,7 +509,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         val ratio = if (dlTotalBytes > 0L) (dlDoneBytes.toFloat() / dlTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
                         val pct = (ratio * 100).toInt()
                         Text(
-                            text = "下载中 ${formatBytes(dlDoneBytes)} / ${if (dlTotalBytes > 0L) formatBytes(dlTotalBytes) else "?"} ($pct%)",
+                            text = str(R.string.downloading_progress, formatBytes(dlDoneBytes), if (dlTotalBytes > 0L) formatBytes(dlTotalBytes) else "?", pct),
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                             color = c.flowHi
@@ -496,7 +522,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         )
                     }
                     dlError?.let { err ->
-                        Text("下载失败：$err", fontSize = 12.sp, color = c.err)
+                        Text(str(R.string.download_failed, err), fontSize = 12.sp, color = c.err)
                     }
                 }
             },
@@ -523,7 +549,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                                 }
                             }
                         }
-                    ) { Text(if (isDownloadingApk) "下载中..." else "立即下载更新") }
+                    ) { Text(if (isDownloadingApk) str(R.string.downloading) else str(R.string.download_update)) }
                 }
             },
             dismissButton = {
@@ -533,11 +559,11 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         onClick = {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)))
                         }
-                    ) { Text("浏览器打开") }
+                    ) { Text(str(R.string.open_browser)) }
                     TextButton(
                         enabled = !isDownloadingApk,
                         onClick = { updateInfo = null }
-                    ) { Text("稍后") }
+                    ) { Text(str(R.string.later)) }
                 }
             }
         )
@@ -545,14 +571,14 @@ fun SettingsScreen(repository: FlowzxRepository) {
 
     if (confirmReset) {
         ConfirmDialog(
-            title = "恢复默认设置",
-            text = "DNS、网络、分应用代理等设置都会恢复默认。节点、订阅和规则不受影响。",
-            confirmLabel = "恢复默认",
+            title = str(R.string.reset_settings),
+            text = str(R.string.reset_confirm),
+            confirmLabel = str(R.string.reset),
             onDismiss = { confirmReset = false },
             onConfirm = {
                 repository.updateSettings { AppSettings() }
                 repository.appendLog("INFO", "Settings restored to defaults")
-                repository.notify("已恢复默认设置")
+                repository.notify(str(R.string.reset_done))
                 confirmReset = false
             }
         )
@@ -591,7 +617,7 @@ fun SettingsScreen(repository: FlowzxRepository) {
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (prompt.presets.isNotEmpty()) {
-                        Text("快捷预设", fontSize = 12.sp, color = c.fgFaint)
+                        Text(str(R.string.quick_presets), fontSize = 12.sp, color = c.fgFaint)
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -607,10 +633,10 @@ fun SettingsScreen(repository: FlowzxRepository) {
                 Button(enabled = error == null, onClick = {
                     prompt.onSave(text)
                     editPrompt = null
-                }) { Text("保存") }
+                }) { Text(str(R.string.save)) }
             },
             dismissButton = {
-                TextButton(onClick = { editPrompt = null }) { Text("取消") }
+                TextButton(onClick = { editPrompt = null }) { Text(str(R.string.cancel)) }
             }
         )
     }

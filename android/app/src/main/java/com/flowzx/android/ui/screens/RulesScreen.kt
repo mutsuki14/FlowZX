@@ -1,5 +1,6 @@
 package com.flowzx.android.ui.screens
 
+import androidx.annotation.StringRes
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -59,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.RoutingRule
 import com.flowzx.android.model.RuleType
 import com.flowzx.android.model.ServerNode
@@ -76,11 +79,13 @@ import com.flowzx.android.vpn.RuleValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class RuleFilter(val label: String) {
-    ALL("全部"),
-    PROXY("代理"),
-    DIRECT("直连"),
-    REJECT("拦截")
+private enum class RuleFilter(@StringRes private val labelRes: Int) {
+    ALL(R.string.all),
+    PROXY(R.string.proxy),
+    DIRECT(R.string.direct),
+    REJECT(R.string.reject);
+
+    val label: String get() = str(labelRes)
 }
 
 private data class ScenePreset(
@@ -89,9 +94,9 @@ private data class ScenePreset(
     val rules: List<RoutingRule>
 )
 
-private val SCENE_PRESETS = listOf(
+private fun scenePresets() = listOf(
     ScenePreset(
-        title = "AI 服务",
+        title = str(R.string.preset_ai),
         desc = "OpenAI / ChatGPT / Claude / Gemini",
         rules = listOf(
             RoutingRule(type = "geosite", value = "openai", action = "proxy", note = "OpenAI / ChatGPT"),
@@ -101,7 +106,7 @@ private val SCENE_PRESETS = listOf(
         )
     ),
     ScenePreset(
-        title = "流媒体",
+        title = str(R.string.preset_media),
         desc = "YouTube / Netflix / Disney+ / TikTok",
         rules = listOf(
             RoutingRule(type = "geosite", value = "youtube", action = "proxy", note = "YouTube"),
@@ -111,7 +116,7 @@ private val SCENE_PRESETS = listOf(
         )
     ),
     ScenePreset(
-        title = "社交与开发",
+        title = str(R.string.preset_social),
         desc = "Telegram / GitHub / Google / Discord",
         rules = listOf(
             RoutingRule(type = "geosite", value = "telegram", action = "proxy", note = "Telegram"),
@@ -121,10 +126,10 @@ private val SCENE_PRESETS = listOf(
         )
     ),
     ScenePreset(
-        title = "隐私与广告拦截",
-        desc = "屏蔽常见广告与遥测域名",
+        title = str(R.string.preset_ads),
+        desc = str(R.string.preset_ads_desc),
         rules = listOf(
-            RoutingRule(type = "geosite", value = "category-ads-all", action = "reject", note = "广告拦截")
+            RoutingRule(type = "geosite", value = "category-ads-all", action = "reject", note = str(R.string.ad_block))
         )
     )
 )
@@ -174,15 +179,15 @@ fun RulesScreen(repository: FlowzxRepository) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("分流规则", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
-                Text("${rules.count { it.enabled }} / ${rules.size} 条已启用", fontSize = 12.sp, color = c.fgFaint)
+                Text(str(R.string.rules_title), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.fg)
+                Text(str(R.string.rules_enabled, rules.count { it.enabled }, rules.size), fontSize = 12.sp, color = c.fgFaint)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = { showTesterDialog = true }) {
-                    Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = "测试命中", tint = c.flow)
+                    Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = str(R.string.test_match), tint = c.flow)
                 }
                 IconButton(onClick = { showPresetsDialog = true }) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "场景预设", tint = c.fgDim)
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = str(R.string.presets), tint = c.fgDim)
                 }
                 Button(
                     onClick = { showAddDialog = true },
@@ -190,7 +195,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("规则", fontSize = 12.sp)
+                    Text(str(R.string.tab_rules), fontSize = 12.sp)
                 }
             }
         }
@@ -199,7 +204,7 @@ fun RulesScreen(repository: FlowzxRepository) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("搜索域名、IP、规则集或备注...", fontSize = 13.sp) },
+            placeholder = { Text(str(R.string.search_rules), fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -218,7 +223,7 @@ fun RulesScreen(repository: FlowzxRepository) {
         ) {
             itemsIndexed(filteredRules, key = { _, it -> it.id }) { idx, rule ->
                 val targetName = if (rule.action == "node") {
-                    servers.find { it.id == rule.targetServerId }?.name ?: "指定节点"
+                    servers.find { it.id == rule.targetServerId }?.name ?: str(R.string.specific_node)
                 } else null
 
                 val stripeColor = when (rule.action) {
@@ -276,10 +281,10 @@ fun RulesScreen(repository: FlowzxRepository) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ConduitPill(RuleType.fromKey(rule.type).label, c.surface3, c.fgDim)
                                     val (bg, fg, label) = when (rule.action) {
-                                        "proxy" -> Triple(c.flowWeak, c.flowHi, "代理")
-                                        "node" -> Triple(c.flowWeak, c.flowHi, "节点: $targetName")
-                                        "direct" -> Triple(c.okWeak, c.ok, "直连")
-                                        else -> Triple(c.errWeak, c.err, "拦截")
+                                        "proxy" -> Triple(c.flowWeak, c.flowHi, str(R.string.proxy))
+                                        "node" -> Triple(c.flowWeak, c.flowHi, str(R.string.node_label, targetName))
+                                        "direct" -> Triple(c.okWeak, c.ok, str(R.string.direct))
+                                        else -> Triple(c.errWeak, c.err, str(R.string.reject))
                                     }
                                     ConduitPill(label, bg, fg)
                                 }
@@ -307,17 +312,17 @@ fun RulesScreen(repository: FlowzxRepository) {
                                 IconButton(
                                     onClick = { repository.moveRule(rule.id, -1) }
                                 ) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移", tint = c.fgDim, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = str(R.string.move_up), tint = c.fgDim, modifier = Modifier.size(20.dp))
                                 }
                                 IconButton(
                                     onClick = { repository.moveRule(rule.id, +1) }
                                 ) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移", tint = c.fgDim, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = str(R.string.move_down), tint = c.fgDim, modifier = Modifier.size(20.dp))
                                 }
                                 IconButton(
                                     onClick = { repository.deleteRule(rule.id) }
                                 ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = c.err, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = str(R.string.delete), tint = c.err, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -329,11 +334,11 @@ fun RulesScreen(repository: FlowzxRepository) {
             // Final / Default Route fallback card
             item(key = "final_route") {
                 ConduitCard {
-                    Text("兜底规则（未命中任何规则时）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                    Text(str(R.string.final_rule), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                     ConduitSegmentedControl(
                         items = listOf("proxy", "direct"),
                         selected = settings.finalRoute,
-                        labelOf = { if (it == "proxy") "走代理（黑名单模式）" else "直连（白名单模式）" },
+                        labelOf = { if (it == "proxy") str(R.string.final_proxy) else str(R.string.final_direct) },
                         onSelect = { route -> repository.updateSettings { it.copy(finalRoute = route) } }
                     )
                 }
@@ -376,16 +381,16 @@ fun RulesScreen(repository: FlowzxRepository) {
     if (showPresetsDialog) {
         AlertDialog(
             onDismissRequest = { showPresetsDialog = false },
-            title = { Text("一键场景预设", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.presets_title), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SCENE_PRESETS.forEach { preset ->
+                    scenePresets().forEach { preset ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
                                     val added = repository.addPresetRules(preset.rules)
-                                    repository.notify(if (added > 0) "已添加 $added 条规则" else "这些规则已经存在")
+                                    repository.notify(if (added > 0) str(R.string.rules_added, added) else str(R.string.rules_exist))
                                     showPresetsDialog = false
                                 },
                             shape = RoundedCornerShape(8.dp),
@@ -401,7 +406,7 @@ fun RulesScreen(repository: FlowzxRepository) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showPresetsDialog = false }) { Text("关闭") }
+                TextButton(onClick = { showPresetsDialog = false }) { Text(str(R.string.close)) }
             }
         )
     }
@@ -415,7 +420,7 @@ fun RulesScreen(repository: FlowzxRepository) {
 
         AlertDialog(
             onDismissRequest = { showTesterDialog = false },
-            title = { Text("规则命中测试器", fontWeight = FontWeight.Bold) },
+            title = { Text(str(R.string.tester_title), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -424,21 +429,21 @@ fun RulesScreen(repository: FlowzxRepository) {
                             testInput = it
                             tested = false
                         },
-                        label = { Text("输入域名、IP 或包名（如 chatgpt.com）") },
+                        label = { Text(str(R.string.tester_input)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("GeoSite / GeoIP 仅按常见域名近似判断，实际以内核匹配为准。", fontSize = 12.sp, color = c.fgFaint)
+                    Text(str(R.string.tester_note), fontSize = 12.sp, color = c.fgFaint)
                     if (tested && testInput.isNotBlank()) {
                         if (matched != null) {
                             ConduitPill(
-                                text = "命中：${RuleType.fromKey(matched.type).label} ${matched.value} → ${matched.action.uppercase()}",
+                                text = str(R.string.tester_hit, RuleType.fromKey(matched.type).label, matched.value, matched.action.uppercase()),
                                 bgColor = c.okWeak,
                                 fgColor = c.ok
                             )
                         } else {
                             ConduitPill(
-                                text = "未命中规则 → 走兜底：${if (settings.finalRoute == "proxy") "代理" else "直连"}",
+                                text = str(R.string.tester_miss, if (settings.finalRoute == "proxy") str(R.string.proxy) else str(R.string.direct)),
                                 bgColor = c.warnWeak,
                                 fgColor = c.warn
                             )
@@ -447,10 +452,10 @@ fun RulesScreen(repository: FlowzxRepository) {
                 }
             },
             confirmButton = {
-                Button(onClick = { tested = true }) { Text("测试") }
+                Button(onClick = { tested = true }) { Text(str(R.string.test)) }
             },
             dismissButton = {
-                TextButton(onClick = { showTesterDialog = false }) { Text("关闭") }
+                TextButton(onClick = { showTesterDialog = false }) { Text(str(R.string.close)) }
             }
         )
     }
@@ -478,13 +483,13 @@ private fun RuleEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "新增分流规则" else "编辑分流规则", fontWeight = FontWeight.Bold) },
+        title = { Text(if (initial == null) str(R.string.rule_add) else str(R.string.rule_edit), fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("规则类型", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                Text(str(R.string.rule_type), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -512,23 +517,23 @@ private fun RuleEditorDialog(
                     ) {
                         Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text("从已安装应用选择", fontSize = 12.sp)
+                        Text(str(R.string.pick_from_apps), fontSize = 12.sp)
                     }
                     if (action != "direct" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        Text("按应用代理或拦截需要 Android 10 及以上，本机仅「直连」有效。", fontSize = 12.sp, color = c.warn)
+                        Text(str(R.string.per_app_android10), fontSize = 12.sp, color = c.warn)
                     }
                 }
 
-                Text("匹配动作", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                Text(str(R.string.rule_action), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                 ConduitSegmentedControl(
                     items = listOf("proxy", "node", "direct", "reject"),
                     selected = action,
                     labelOf = {
                         when (it) {
-                            "proxy" -> "代理"
-                            "node" -> "指定节点"
-                            "direct" -> "直连"
-                            else -> "拦截"
+                            "proxy" -> str(R.string.proxy)
+                            "node" -> str(R.string.specific_node)
+                            "direct" -> str(R.string.direct)
+                            else -> str(R.string.reject)
                         }
                     },
                     onSelect = { action = it }
@@ -536,9 +541,9 @@ private fun RuleEditorDialog(
 
                 if (action == "node") {
                     if (usable.isEmpty()) {
-                        Text("暂无可选节点，请先添加订阅或节点。", fontSize = 12.sp, color = c.warn)
+                        Text(str(R.string.no_nodes_available), fontSize = 12.sp, color = c.warn)
                     } else {
-                        Text("选择出口节点", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                        Text(str(R.string.choose_node), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -554,7 +559,7 @@ private fun RuleEditorDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("备注（可选，如 GPT 专用）") },
+                    label = { Text(str(R.string.rule_note)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -564,16 +569,16 @@ private fun RuleEditorDialog(
             Button(
                 enabled = problem == null && !targetMissing,
                 onClick = { onSave(ruleType.key, value, action, targetServerId, note) }
-            ) { Text("保存") }
+            ) { Text(str(R.string.save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(str(R.string.cancel)) }
         }
     )
 
     if (showAppPicker) {
         AppPickerDialog(
-            title = "选择已安装应用",
+            title = str(R.string.choose_installed_app),
             onDismiss = { showAppPicker = false },
             onPick = { app ->
                 value = app.packageName

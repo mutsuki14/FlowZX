@@ -1,5 +1,6 @@
 package com.flowzx.android.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -33,7 +34,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
+import com.flowzx.android.i18n.str
 import com.flowzx.android.ui.screens.HomeScreen
 import com.flowzx.android.ui.screens.LogsScreen
 import com.flowzx.android.ui.screens.RulesScreen
@@ -43,12 +46,14 @@ import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 
-private enum class FlowzxTab(val route: String, val label: String, val icon: ImageVector) {
-    HOME("home", "首页", Icons.Rounded.Home),
-    SERVERS("servers", "节点", Icons.Rounded.Dns),
-    RULES("rules", "规则", Icons.Rounded.Route),
-    LOGS("logs", "日志", Icons.Rounded.Terminal),
-    SETTINGS("settings", "设置", Icons.Rounded.Settings)
+private enum class FlowzxTab(val route: String, @StringRes private val labelRes: Int, val icon: ImageVector) {
+    HOME("home", R.string.tab_home, Icons.Rounded.Home),
+    SERVERS("servers", R.string.tab_nodes, Icons.Rounded.Dns),
+    RULES("rules", R.string.tab_rules, Icons.Rounded.Route),
+    LOGS("logs", R.string.tab_logs, Icons.Rounded.Terminal),
+    SETTINGS("settings", R.string.tab_settings, Icons.Rounded.Settings);
+
+    val label: String get() = str(labelRes)
 }
 
 @Composable

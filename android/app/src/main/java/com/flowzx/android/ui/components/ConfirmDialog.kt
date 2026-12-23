@@ -8,6 +8,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.ui.theme.LocalConduitColors
 
 /** 不可撤销操作前的确认。 */
@@ -23,6 +25,6 @@ fun ConfirmDialog(title: String, text: String, confirmLabel: String, onDismiss: 
                 onClick = onConfirm
             ) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(str(R.string.cancel)) } }
     )
 }

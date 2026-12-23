@@ -1,5 +1,7 @@
 package com.flowzx.android.vpn
 
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import java.net.URI
 
 /**
@@ -49,11 +51,11 @@ data class DnsAddress(val address: String, val port: Int? = null, val bootstrapH
         fun error(input: String, viaProxy: Boolean): String? = when {
             parse(input, viaProxy) != null -> null
             input.trim().startsWith("tls://", ignoreCase = true) ->
-                "Android 内核不支持 DoT (tls://)，请改用 https://"
+                str(R.string.dns_no_dot)
             viaProxy && input.trim().startsWith("quic://", ignoreCase = true) ->
-                "DoQ 无法经代理发送，只能用于直连 DNS，请改用 https://"
-            viaProxy -> "地址无效。支持 https://、tcp://、udp://IP 或 IP，可加 :端口"
-            else -> "地址无效。支持 https://、quic://、tcp://、udp://IP 或 IP，可加 :端口"
+                str(R.string.dns_no_doq_proxy)
+            viaProxy -> str(R.string.dns_invalid_remote)
+            else -> str(R.string.dns_invalid_direct)
         }
 
         fun isIpv4(s: String): Boolean = s.split('.').let { p ->

@@ -1,5 +1,7 @@
 package com.flowzx.android.vpn
 
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import java.net.InetAddress
 
 /** 内核加载时会因一条非法规则整体启动失败：保存时提示，生成配置时跳过。 */
@@ -9,14 +11,14 @@ object RuleValidator {
 
     fun error(type: String, rawValue: String, geo: GeoCodes?): String? {
         val v = rawValue.trim()
-        if (v.isEmpty()) return "内容不能为空"
+        if (v.isEmpty()) return str(R.string.err_empty)
         return when (type) {
-            "ip_cidr" -> if (isCidr(v)) null else "IP 或网段格式不正确，例如 1.2.3.4 或 10.0.0.0/8"
-            "geosite" -> if (geo == null || v.substringBefore('@').uppercase() in geo.site) null else "没有名为 $v 的 GeoSite 规则集"
-            "geoip" -> if (geo == null || v.removePrefix("!").uppercase() in geo.ip) null else "没有名为 $v 的 GeoIP 规则集"
+            "ip_cidr" -> if (isCidr(v)) null else str(R.string.err_cidr)
+            "geosite" -> if (geo == null || v.substringBefore('@').uppercase() in geo.site) null else str(R.string.err_geosite, v)
+            "geoip" -> if (geo == null || v.removePrefix("!").uppercase() in geo.ip) null else str(R.string.err_geoip, v)
             "domain_regex" -> when {
-                runCatching { Regex(v) }.isFailure -> "正则表达式有语法错误"
-                NON_RE2.containsMatchIn(v) -> "内核不支持环视、反向引用等正则写法"
+                runCatching { Regex(v) }.isFailure -> str(R.string.err_regex)
+                NON_RE2.containsMatchIn(v) -> str(R.string.err_regex_re2)
                 else -> null
             }
             else -> null

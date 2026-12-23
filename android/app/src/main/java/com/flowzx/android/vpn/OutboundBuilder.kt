@@ -1,8 +1,10 @@
 package com.flowzx.android.vpn
 
+import com.flowzx.android.R
 import com.flowzx.android.data.ProtocolParser
 import com.flowzx.android.data.ProtocolParser.text
 import com.flowzx.android.data.ShareUri
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.ServerNode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -57,12 +59,12 @@ object OutboundBuilder {
     fun build(node: ServerNode, tag: String): JsonObject {
         val protocol = node.protocol.lowercase()
         if (protocol !in setOf("vless", "vmess", "trojan", "shadowsocks")) {
-            fail("Android 内置的 Xray 内核不支持 ${node.protocol} 节点")
+            fail(str(R.string.err_protocol, node.protocol))
         }
         if (protocol == "vmess") {
-            return buildVmess(node, ProtocolParser.vmessJson(node.rawUri) ?: fail("节点链接无法解析，请刷新订阅或重新导入"), tag)
+            return buildVmess(node, ProtocolParser.vmessJson(node.rawUri) ?: fail(str(R.string.err_link)), tag)
         }
-        val uri = ShareUri.parse(node.rawUri) ?: fail("节点链接无法解析，请刷新订阅或重新导入")
+        val uri = ShareUri.parse(node.rawUri) ?: fail(str(R.string.err_link))
         return when (protocol) {
             "vless" -> buildVless(node, uri, tag)
             "trojan" -> buildTrojan(node, uri, tag)
@@ -90,17 +92,17 @@ object OutboundBuilder {
     private fun user(content: JsonObjectBuilder.() -> Unit): JsonArray = buildJsonArray { add(buildJsonObject(content)) }
 
     private fun checkUuid(id: String) {
-        if (id.length !in 1..30 && !UUID_RE.matches(id)) fail("节点的 UUID 无效")
+        if (id.length !in 1..30 && !UUID_RE.matches(id)) fail(str(R.string.err_uuid))
     }
 
     private fun buildVless(node: ServerNode, uri: ShareUri, tag: String): JsonObject {
         val id = uri.userInfo.substringBefore(':')
         checkUuid(id)
         val flow = uri["flow"]
-        if (flow !in FLOWS) fail("内核不支持 flow：$flow")
+        if (flow !in FLOWS) fail(str(R.string.err_flow, flow))
         val encryption = uri["encryption"].ifBlank { "none" }
         if (encryption != "none" && (!encryption.startsWith("mlkem768x25519plus.") || encryption.split('.').size < 4)) {
-            fail("内核不支持该 VLESS Encryption 参数")
+            fail(str(R.string.err_vless_enc))
         }
         val stream = Stream.of(uri, uri["security"])
         if (stream.security == "none" && encryption == "none") requireEncryption(node, "VLESS")
@@ -114,7 +116,7 @@ object OutboundBuilder {
     }
 
     private fun buildTrojan(node: ServerNode, uri: ShareUri, tag: String): JsonObject {
-        if (uri.userInfo.isEmpty()) fail("节点缺少密码")
+        if (uri.userInfo.isEmpty()) fail(str(R.string.err_password))
         val stream = Stream.of(uri, uri["security"].ifBlank { "tls" })
         if (stream.security == "none") requireEncryption(node, "Trojan")
         return outbound(tag, "trojan", server(node, "servers") { put("password", uri.userInfo) }, stream.toJson(node.address))
@@ -143,16 +145,16 @@ object OutboundBuilder {
     }
 
     private fun buildShadowsocks(node: ServerNode, uri: ShareUri, tag: String): JsonObject {
-        if (uri["plugin"].isNotBlank()) fail("内核不支持 Shadowsocks 插件：${uri["plugin"].substringBefore(';')}")
+        if (uri["plugin"].isNotBlank()) fail(str(R.string.err_ss_plugin, uri["plugin"].substringBefore(';')))
         val plain = if (':' in uri.userInfo) uri.userInfo
-        else ShareUri.base64(uri.userInfo)?.let { String(it) } ?: fail("节点链接无法解析，请刷新订阅或重新导入")
+        else ShareUri.base64(uri.userInfo)?.let { String(it) } ?: fail(str(R.string.err_link))
         val method = plain.substringBefore(':').lowercase()
         val password = plain.substringAfter(':', "")
         val keyBytes = SS2022_KEY_BYTES[method]
-        if (method !in SS_METHODS && keyBytes == null) fail("内核不支持 Shadowsocks 加密方式：$method")
-        if (password.isEmpty()) fail("节点缺少密码")
+        if (method !in SS_METHODS && keyBytes == null) fail(str(R.string.err_ss_method, method))
+        if (password.isEmpty()) fail(str(R.string.err_password))
         if (keyBytes != null && password.split(':').any { ShareUri.base64(it)?.size != keyBytes }) {
-            fail("Shadowsocks 2022 密钥长度不正确")
+            fail(str(R.string.err_ss_key))
         }
         return outbound(tag, "shadowsocks", server(node, "servers") {
             put("method", method)
@@ -170,7 +172,7 @@ object OutboundBuilder {
             ':' in a -> a == "::1" || a.startsWith("fc") || a.startsWith("fd") || a.startsWith("fe80:")
             else -> '.' !in a || PRIVATE_SUFFIXES.any { a.endsWith(it) }
         }
-        if (!private) fail("该 $label 节点未启用 TLS 或 REALITY，内核禁止明文连接公网")
+        if (!private) fail(str(R.string.err_plain, label))
     }
 
     private class Stream(
@@ -185,12 +187,12 @@ object OutboundBuilder {
             "ws", "websocket" -> "ws"
             "xhttp", "splithttp" -> "xhttp"
             "grpc", "httpupgrade" -> n
-            else -> fail("内核不支持 $n 传输方式")
+            else -> fail(str(R.string.err_transport, n))
         }
         val security = when (val s = security.lowercase()) {
             "", "none" -> "none"
             "tls", "reality" -> s
-            else -> fail("内核不支持 $s 加密层")
+            else -> fail(str(R.string.err_security, s))
         }
         private val path = path.ifBlank { "/" }
         private val fingerprint = fp.lowercase().takeIf { it in FINGERPRINTS } ?: "chrome"
@@ -209,11 +211,11 @@ object OutboundBuilder {
                 }
             })
             if (security == "reality") {
-                if (network !in setOf("raw", "xhttp", "grpc")) fail("REALITY 不能与 $network 传输方式一起使用")
+                if (network !in setOf("raw", "xhttp", "grpc")) fail(str(R.string.err_reality_transport, network))
                 val key = pbk.trimEnd('=').replace('+', '-').replace('/', '_')
-                if (ShareUri.base64(key)?.size != 32) fail("REALITY 公钥缺失或无效")
-                if (!sid.matches(Regex("([0-9a-fA-F]{2}){0,8}"))) fail("REALITY Short ID 无效")
-                if (pqv.isNotEmpty() && ShareUri.base64(pqv)?.size != 1952) fail("REALITY pqv 参数无效")
+                if (ShareUri.base64(key)?.size != 32) fail(str(R.string.err_reality_key))
+                if (!sid.matches(Regex("([0-9a-fA-F]{2}){0,8}"))) fail(str(R.string.err_reality_sid))
+                if (pqv.isNotEmpty() && ShareUri.base64(pqv)?.size != 1952) fail(str(R.string.err_reality_pqv))
                 put("realitySettings", buildJsonObject {
                     put("serverName", serverName)
                     put("fingerprint", fingerprint)
@@ -248,7 +250,7 @@ object OutboundBuilder {
                     if (mode in setOf("packet-up", "stream-up", "stream-one")) put("mode", mode)
                     if (extra.isNotBlank()) {
                         val obj = runCatching { Json.parseToJsonElement(extra) as? JsonObject }.getOrNull()
-                            ?: fail("XHTTP extra 参数不是有效 JSON")
+                            ?: fail(str(R.string.err_xhttp_extra))
                         put("extra", obj)
                     }
                 })

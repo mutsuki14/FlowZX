@@ -5,18 +5,24 @@ import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.flowzx.android.data.QrImage
+import com.flowzx.android.i18n.I18n
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ThemeMode
 import com.flowzx.android.ui.FlowzxNavHost
@@ -53,10 +59,13 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
             FlowzxConduitTheme(darkTheme = darkTheme, amoled = amoled) {
-                FlowzxNavHost(
-                    repository = repository,
-                    onToggleVpn = { toggleVpn() }
-                )
+                val rtl = I18n.resources?.configuration?.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    FlowzxNavHost(
+                        repository = repository,
+                        onToggleVpn = { toggleVpn() }
+                    )
+                }
             }
         }
     }
@@ -77,7 +86,7 @@ class MainActivity : ComponentActivity() {
             intent.action != Intent.ACTION_SEND -> Unit
             image != null -> lifecycleScope.launch {
                 val text = QrImage.decode(this@MainActivity, image)
-                if (text != null) repository.requestImport(text) else repository.notify("图片中没有识别到二维码")
+                if (text != null) repository.requestImport(text) else repository.notify(str(R.string.image_no_qr))
             }
             else -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(repository::requestImport)
         }

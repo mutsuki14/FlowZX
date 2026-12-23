@@ -1,5 +1,7 @@
 package com.flowzx.android.vpn
 
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.RoutingRule
@@ -32,7 +34,7 @@ object XrayConfigBuilder {
         warn: (String) -> Unit = {}
     ): String {
         val proxyOutbound = if (settings.proxyMode == ProxyMode.DIRECT) null
-        else OutboundBuilder.build(node ?: throw UnsupportedNodeException("请先选择一个节点"), "proxy")
+        else OutboundBuilder.build(node ?: throw UnsupportedNodeException(str(R.string.err_no_node)), "proxy")
 
         val serverById = allServers.associateBy { it.id }
         val extraOutbounds = LinkedHashMap<String, JsonObject>()
@@ -40,8 +42,8 @@ object XrayConfigBuilder {
             // 应用包名的「直连」由系统 VPN 名单处理（PerAppPlan）
             if (!rule.enabled || (rule.type == "package_name" && rule.action == "direct")) return@filter false
             val problem = RuleValidator.error(rule.type, rule.value, geo)
-                ?: if (rule.type == "package_name" && uidOf == null) "按应用代理或拦截需要 Android 10 及以上" else null
-            if (problem != null) warn("已跳过规则 ${rule.value}：$problem")
+                ?: if (rule.type == "package_name" && uidOf == null) str(R.string.err_android10) else null
+            if (problem != null) warn(str(R.string.rule_skipped, rule.value, problem))
             problem == null
         }
         for (rule in activeRules) {
@@ -49,12 +51,12 @@ object XrayConfigBuilder {
             val target = serverById[rule.targetServerId]
             val tag = "node-${rule.targetServerId}"
             if (tag in extraOutbounds) continue
-            val problem = if (target == null) "节点不存在" else OutboundBuilder.problem(target)
+            val problem = if (target == null) str(R.string.node_missing) else OutboundBuilder.problem(target)
             if (problem == null) extraOutbounds[tag] = OutboundBuilder.build(target!!, tag)
-            else warn("规则 ${rule.value} 的指定节点不可用，改走当前节点：$problem")
+            else warn(str(R.string.rule_node_unavailable, rule.value, problem))
         }
         val matchApps = activeRules.any { it.type == "package_name" }
-        if (matchApps && settings.fakeIpEnabled) warn("存在按应用代理或拦截的规则，本次连接已停用 FakeIP")
+        if (matchApps && settings.fakeIpEnabled) warn(str(R.string.fakeip_disabled))
         val effective = if (matchApps) settings.copy(fakeIpEnabled = false) else settings
 
         val root = buildJsonObject {

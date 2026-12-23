@@ -1,5 +1,7 @@
 package com.flowzx.android.vpn
 
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.AppSettings
 import com.flowzx.android.model.PerAppMode
 import com.flowzx.android.model.RoutingRule
@@ -14,7 +16,7 @@ class PerAppPlan(val allowed: Set<String>, val disallowed: Set<String>) {
             val picked = settings.perAppPackages.filter { it != self && installed(it) }
             if (settings.perAppProxyEnabled && settings.perAppMode == PerAppMode.ONLY) {
                 val allowed = picked - directApps.toSet()
-                require(allowed.isNotEmpty()) { "分应用代理没有可用的应用，请先在设置中选择" }
+                require(allowed.isNotEmpty()) { str(R.string.err_per_app) }
                 return PerAppPlan(allowed.toSet(), emptySet())
             }
             val bypass = if (settings.perAppProxyEnabled) picked else emptyList()

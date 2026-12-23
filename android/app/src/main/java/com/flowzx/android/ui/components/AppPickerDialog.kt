@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import com.flowzx.android.ui.theme.LocalConduitColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,7 +87,7 @@ fun AppPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索应用名或包名", fontSize = 12.sp) },
+                    placeholder = { Text(str(R.string.search_apps), fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -94,9 +96,9 @@ fun AppPickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(checked = showSystem, onCheckedChange = { showSystem = it })
-                    Text("显示系统应用（如 Chrome、YouTube）", fontSize = 12.sp, color = c.fgDim)
+                    Text(str(R.string.show_system_apps), fontSize = 12.sp, color = c.fgDim)
                 }
-                if (apps == null) Text("正在读取应用列表...", fontSize = 12.sp, color = c.fgFaint)
+                if (apps == null) Text(str(R.string.loading_apps), fontSize = 12.sp, color = c.fgFaint)
                 LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
                     items(visible, key = { it.packageName }) { app ->
                         val toggle = {
@@ -122,8 +124,8 @@ fun AppPickerDialog(
             }
         },
         confirmButton = {
-            if (selected != null) Button(onClick = { onConfirm(checked) }) { Text("确定（${checked.size}）") }
+            if (selected != null) Button(onClick = { onConfirm(checked) }) { Text(str(R.string.confirm_count, checked.size)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(str(R.string.cancel)) } }
     )
 }

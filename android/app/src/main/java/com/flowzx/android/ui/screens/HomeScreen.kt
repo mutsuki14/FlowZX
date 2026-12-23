@@ -52,8 +52,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowzx.android.R
 import com.flowzx.android.data.FlowzxRepository
 import com.flowzx.android.data.RegionDetector
+import com.flowzx.android.i18n.str
 import com.flowzx.android.model.ConnectionState
 import com.flowzx.android.model.ProxyMode
 import com.flowzx.android.model.ServerNode
@@ -94,10 +96,10 @@ fun HomeScreen(
         ConnectionState.DISCONNECTED -> c.fgFaint
     }
     val statusText = when (connState) {
-        ConnectionState.CONNECTED -> "已连接"
-        ConnectionState.CONNECTING -> "正在连接..."
-        ConnectionState.ERROR -> "连接异常"
-        ConnectionState.DISCONNECTED -> "未连接"
+        ConnectionState.CONNECTED -> str(R.string.connected)
+        ConnectionState.CONNECTING -> str(R.string.connecting)
+        ConnectionState.ERROR -> str(R.string.connection_error)
+        ConnectionState.DISCONNECTED -> str(R.string.disconnected)
     }
 
     // Live uptime ticker
@@ -188,9 +190,9 @@ fun HomeScreen(
                             .clickable { onNavigateServers() },
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text("当前出口节点", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                        Text(str(R.string.current_node), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                         Text(
-                            text = selectedNode?.name ?: "未选择节点（点击添加）",
+                            text = selectedNode?.name ?: str(R.string.no_node_tap),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = c.fg,
@@ -208,7 +210,7 @@ fun HomeScreen(
                                 ConduitPill(selectedNode.protocol.uppercase(), c.flowWeak, c.flowHi)
                                 selectedNode.latencyMs?.let { ms ->
                                     if (ms == ServerNode.LATENCY_FAILED) {
-                                        Text("测速失败", fontSize = 12.sp, color = c.err)
+                                        Text(str(R.string.test_failed), fontSize = 12.sp, color = c.err)
                                     } else {
                                         SignalBars(ms)
                                         Text("${ms}ms", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgDim)
@@ -265,7 +267,7 @@ fun HomeScreen(
                 }
 
                 connError?.let {
-                    val prefix = if (connState == ConnectionState.ERROR) "连接失败" else "新设置未生效，仍使用 ${activeNode ?: "原连接"}"
+                    val prefix = if (connState == ConnectionState.ERROR) str(R.string.connect_failed) else str(R.string.settings_not_applied_using, activeNode ?: str(R.string.previous_connection))
                     Text("$prefix：$it", fontSize = 12.sp, color = c.err)
                 }
 
@@ -273,7 +275,7 @@ fun HomeScreen(
 
                 // Proxy Mode Segmented Control
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("代理模式", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
+                    Text(str(R.string.proxy_mode), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.fgDim)
                     ConduitSegmentedControl(
                         items = ProxyMode.entries,
                         selected = settings.proxyMode,
@@ -297,7 +299,7 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Rounded.ArrowDownward, null, tint = c.dn, modifier = Modifier.size(14.dp))
-                        Text("下行", fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                        Text(str(R.string.download), fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = formatSpeed(traffic.downSpeedBps),
@@ -306,12 +308,12 @@ fun HomeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = c.dn
                     )
-                    Text("总计 ${formatBytes(traffic.totalDownBytes)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                    Text(str(R.string.total, formatBytes(traffic.totalDownBytes)), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Rounded.ArrowUpward, null, tint = c.up, modifier = Modifier.size(14.dp))
-                        Text("上行", fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
+                        Text(str(R.string.upload), fontSize = 12.sp, color = c.fgDim, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
                         text = formatSpeed(traffic.upSpeedBps),
@@ -320,7 +322,7 @@ fun HomeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = c.up
                     )
-                    Text("总计 ${formatBytes(traffic.totalUpBytes)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
+                    Text(str(R.string.total, formatBytes(traffic.totalUpBytes)), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.fgFaint)
                 }
             }
 
@@ -333,7 +335,7 @@ fun HomeScreen(
         // Runtime Summary
         ConduitCard {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("已导入节点", fontSize = 12.sp, color = c.fgDim)
+                Text(str(R.string.nodes_imported), fontSize = 12.sp, color = c.fgDim)
                 Text("${servers.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.fg)
             }
         }

@@ -1,13 +1,19 @@
 package com.flowzx.android.model
 
+import androidx.annotation.StringRes
+import com.flowzx.android.R
+import com.flowzx.android.i18n.str
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
 @Serializable
-enum class ProxyMode(val label: String, val desc: String) {
-    RULE("规则模式", "按规则分流，国内直连、海外代理"),
-    GLOBAL("全局模式", "全部流量经由当前选中节点"),
-    DIRECT("直连模式", "全部流量直连，不经过代理")
+enum class ProxyMode(@StringRes private val labelRes: Int, @StringRes private val descRes: Int) {
+    RULE(R.string.mode_rule, R.string.mode_rule_desc),
+    GLOBAL(R.string.mode_global, R.string.mode_global_desc),
+    DIRECT(R.string.mode_direct, R.string.mode_direct_desc);
+
+    val label: String get() = str(labelRes)
+    val desc: String get() = str(descRes)
 }
 
 @Serializable
@@ -19,11 +25,13 @@ enum class ConnectionState {
 }
 
 @Serializable
-enum class ThemeMode(val label: String) {
-    SYSTEM("跟随系统"),
-    LIGHT("浅色"),
-    DARK("深色"),
-    AMOLED("纯黑")
+enum class ThemeMode(@StringRes private val labelRes: Int) {
+    SYSTEM(R.string.follow_system),
+    LIGHT(R.string.theme_light),
+    DARK(R.string.theme_dark),
+    AMOLED(R.string.theme_black);
+
+    val label: String get() = str(labelRes)
 }
 
 @Serializable
@@ -67,15 +75,18 @@ data class ServerNode(
 }
 
 @Serializable
-enum class RuleType(val key: String, val label: String, val hint: String) {
-    DOMAIN("domain", "精确域名", "例如 api.openai.com"),
-    DOMAIN_SUFFIX("domain_suffix", "域名后缀", "例如 openai.com"),
-    DOMAIN_KEYWORD("domain_keyword", "域名关键词", "例如 google"),
-    DOMAIN_REGEX("domain_regex", "域名正则", "例如 ^.*\\.openai\\.com$"),
-    IP_CIDR("ip_cidr", "IP / CIDR", "例如 192.168.0.0/16"),
-    GEOSITE("geosite", "GeoSite 规则集", "例如 openai / cn / youtube"),
-    GEOIP("geoip", "GeoIP 规则集", "例如 cn / private / us"),
-    PACKAGE_NAME("package_name", "应用包名", "例如 com.tencent.mm");
+enum class RuleType(val key: String, @StringRes private val labelRes: Int, @StringRes private val hintRes: Int) {
+    DOMAIN("domain", R.string.rule_domain, R.string.rule_domain_hint),
+    DOMAIN_SUFFIX("domain_suffix", R.string.rule_suffix, R.string.rule_suffix_hint),
+    DOMAIN_KEYWORD("domain_keyword", R.string.rule_keyword, R.string.rule_keyword_hint),
+    DOMAIN_REGEX("domain_regex", R.string.rule_regex, R.string.rule_regex_hint),
+    IP_CIDR("ip_cidr", R.string.rule_ip, R.string.rule_ip_hint),
+    GEOSITE("geosite", R.string.rule_geosite, R.string.rule_geosite_hint),
+    GEOIP("geoip", R.string.rule_geoip, R.string.rule_geoip_hint),
+    PACKAGE_NAME("package_name", R.string.rule_package, R.string.rule_package_hint);
+
+    val label: String get() = str(labelRes)
+    val hint: String get() = str(hintRes)
 
     companion object {
         fun fromKey(key: String): RuleType = entries.find { it.key == key } ?: DOMAIN_SUFFIX
@@ -114,16 +125,20 @@ data class TrafficStats(
 )
 
 @Serializable
-enum class PerAppMode(val label: String) {
-    ONLY("仅选中应用走 VPN"),
-    BYPASS("选中应用不走 VPN")
+enum class PerAppMode(@StringRes private val labelRes: Int) {
+    ONLY(R.string.per_app_only),
+    BYPASS(R.string.per_app_bypass);
+
+    val label: String get() = str(labelRes)
 }
 
 @Serializable
-enum class SubProxyPolicy(val label: String) {
-    FOLLOW("自动"),
-    PROXY("经代理"),
-    DIRECT("直连")
+enum class SubProxyPolicy(@StringRes private val labelRes: Int) {
+    FOLLOW(R.string.auto),
+    PROXY(R.string.via_proxy),
+    DIRECT(R.string.direct);
+
+    val label: String get() = str(labelRes)
 }
 
 @Serializable
@@ -160,6 +175,7 @@ data class AppSettings(
     val defaultUserAgent: String = "FlowZX-Android/4.8.0",
     val speedTestUrl: String = "https://www.gstatic.com/generate_204",
     val autoUpdateHours: Int = 0, // 0 = off, 6, 12, 24
+    val autoFailover: Boolean = false, // 当前节点失效时自动换到可用节点
     // Core & Logging
     val logLevel: LogLevel = LogLevel.INFO
 )
