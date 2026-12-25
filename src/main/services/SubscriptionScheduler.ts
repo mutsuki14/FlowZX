@@ -21,6 +21,7 @@ import { SubscriptionService } from './SubscriptionService';
 import type { UserConfig } from '../../shared/types';
 import { resolveSubscriptionViaProxy } from '../../shared/subscription-proxy';
 import { applySubscriptionPreferredCore } from '../../shared/xray';
+import { filterServers } from '../../shared/subscription-filter';
 import { DIRECT_SERVER_ID, isDirectSelection } from '../../shared/direct-selection';
 import { pickViableFallbackExit } from '../../shared/fallback-exit';
 import { referencedServerIds } from '../../shared/endpoint-routes';
@@ -238,7 +239,18 @@ export class SubscriptionScheduler {
           continue;
         }
         const oldServers = fresh.servers.filter((s) => s.subscriptionId === f.subId);
-        const fetchedWithCore = applySubscriptionPreferredCore(f.servers, sub.preferredCore);
+        const filtered = filterServers(f.servers, sub);
+        // 全部被过滤掉多半是关键词写错：保留现有节点，不清空订阅
+        if (f.servers.length > 0 && filtered.length === 0) {
+          failed++;
+          this.logManager.addLog(
+            'warn',
+            `[${reason}] 订阅 [${sub.name}] 过滤后没有剩余节点，已保留现有节点，请检查过滤关键词`,
+            'SubScheduler'
+          );
+          continue;
+        }
+        const fetchedWithCore = applySubscriptionPreferredCore(filtered, sub.preferredCore);
         const {
           servers: kept,
           deletedIds,
@@ -263,7 +275,7 @@ export class SubscriptionScheduler {
             deletedIds,
             f.failedProviders
           );
-          finalKept = [...kept, ...leftover];
+          finalKept = filterServers([...kept, ...leftover], sub);
         }
         const others = fresh.servers.filter((s) => s.subscriptionId !== f.subId);
         fresh.servers = [...others, ...finalKept];

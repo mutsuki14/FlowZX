@@ -92,6 +92,7 @@ describe('classifySubscriptionError（订阅预检错误分类）', () => {
       'toolarge',
       'parse',
       'empty',
+      'filtered',
       'unknown',
     ];
     for (const k of kinds) {

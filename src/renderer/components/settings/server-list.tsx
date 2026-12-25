@@ -27,6 +27,7 @@ import {
   HardDriveDownload,
 } from 'lucide-react';
 import { generateShareUrl } from '@/bridge/api-wrapper';
+import { QrDialog, type QrContent } from './qr-dialog';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/store/app-store';
 import {
@@ -128,6 +129,7 @@ export function ServerList({
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSelecting, setIsSelecting] = useState(false);
+  const [qr, setQr] = useState<QrContent | null>(null);
 
   // 选中项里「可删除」的（排除订阅节点——删了下次同步会回来，维持不可批删）。
   // 批量删除按钮的计数 / disabled / 实际删除集合统一以它为准（计数==实际删除）。
@@ -169,6 +171,12 @@ export function ServerList({
     } catch {
       toast.error(t('common.copyFail'));
     }
+  };
+
+  const handleShowQr = async (server: ServerConfigWithId, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const response = await generateShareUrl(server);
+    if (response.success && response.data) setQr({ title: server.name, text: response.data });
   };
 
   const handleBatchCopy = async () => {
@@ -247,6 +255,7 @@ export function ServerList({
     latencyMap,
     onSingleSpeedTest: handleSingleSpeedTest,
     onCopyShareUrl: handleCopyShareUrl,
+    onShowQr: handleShowQr,
     onCloneServer,
     onEditServer,
     onDelete: handleDelete,
@@ -273,6 +282,7 @@ export function ServerList({
 
   return (
     <div className="flex flex-col gap-4">
+      <QrDialog content={qr} onClose={() => setQr(null)} />
       {/* §2 待应用差集动作条：节点集相对运行核有增/改时置顶提示 +「立即应用」；无差集/核未运行则不渲染（F-2：removed 已移除）。 */}
       <PendingChangesBar />
       {/* 工具栏：双视图切换 + 搜索 + 协议过滤 + 排序 + 本组测速 + 多选 */}

@@ -97,6 +97,21 @@ describe('previewSubscription — 预检分类（不写 config）', () => {
     expect(r.errorKind).toBeUndefined();
   });
 
+  it('节点数按过滤后计算；全部被过滤 → errorKind=filtered', async () => {
+    const svc = newService();
+    const text = ['trojan://p@a.com:443#HK', 'trojan://p@b.com:443#Expire'].join('\n');
+    spyFetch(svc).mockResolvedValue({ text });
+    const url = 'https://sub.example.com/c';
+    expect(await svc.previewSubscription(url, { exclude: 'expire' })).toEqual({
+      ok: true,
+      nodeCount: 1,
+    });
+    expect(await svc.previewSubscription(url, { include: 'JP' })).toEqual({
+      ok: false,
+      errorKind: 'filtered',
+    });
+  });
+
   it('解析 0 节点 → errorKind=empty（throwOnEmpty 抛错经分类器归类）', async () => {
     const svc = newService();
     // 全不支持类型 → parseSubscriptionContent(throwOnEmpty:true) 抛 "0 个可用节点"。

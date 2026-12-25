@@ -178,6 +178,8 @@ When you import Xray JSON, nodes the form can represent become regular nodes; ev
 - Auto-update every 12 hours by default (configurable from 1 to 168 hours), with exponential backoff on failure
 - Updates don't interrupt current connections by default (unless they change a node that's in use; see the [FAQ](#faq))
 - Optional updating through the proxy; shows traffic usage and expiry date
+- Filter nodes by keywords in their names: keep only matches, or exclude placeholder entries such as remaining traffic or website notices
+- Show a node or subscription as a QR code for another device, including the Android app, to scan and import
 - GitHub downloads can go through a gh-proxy mirror (off by default)
 
 ### Diagnostics

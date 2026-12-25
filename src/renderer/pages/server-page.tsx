@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Zap,
   HardDriveDownload,
+  QrCode,
   Edit,
   Trash2,
 } from 'lucide-react';
@@ -34,6 +35,8 @@ import type { ServerConfig, SubscriptionConfig } from '@/bridge/types';
 import { useTranslation } from 'react-i18next';
 import { useServerActions } from './use-server-actions';
 import { useSpeedTest } from '@/components/settings/use-speed-test';
+import { QrDialog, type QrContent } from '@/components/settings/qr-dialog';
+import { subscriptionShareLink } from '../../shared/import-link';
 import { LocalImportDialog } from '@/components/settings/local-import-dialog';
 
 type ServerConfigWithId = ServerConfig;
@@ -70,6 +73,7 @@ export function ServerPage() {
   const importDraft = useAppStore((s) => s.importDraft);
   const setImportDraft = useAppStore((s) => s.setImportDraft);
   const [subDraft, setSubDraft] = useState<{ name: string; url: string } | undefined>();
+  const [subQr, setSubQr] = useState<QrContent | null>(null);
   const [importText, setImportText] = useState<string | undefined>();
 
   // 链接 / 二维码 / 拖入的内容：预填对应对话框，由用户确认
@@ -442,6 +446,17 @@ export function ServerPage() {
                   <Edit />
                   {t('servers.edit')}
                 </button>
+                <button
+                  type="button"
+                  className="btn ghost sm icon"
+                  title={t('servers.showQr')}
+                  aria-label={t('servers.showQr')}
+                  onClick={() =>
+                    setSubQr({ title: sub.name, text: subscriptionShareLink(sub.name, sub.url) })
+                  }
+                >
+                  <QrCode />
+                </button>
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <button
@@ -512,6 +527,8 @@ export function ServerPage() {
         onSave={handleSaveSubscription}
         subscriptionProxyPolicy={config?.subscriptionProxyPolicy}
       />
+
+      <QrDialog content={subQr} onClose={() => setSubQr(null)} />
 
       <LocalImportDialog
         open={isLocalImportOpen}

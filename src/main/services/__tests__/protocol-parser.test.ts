@@ -188,6 +188,44 @@ describe('Hysteria2', () => {
     void expectRoundTripStable(
       'hysteria2://hy2pass@d.example.com:8443?up_mbps=100&down_mbps=500&obfs=salamander&obfs-password=obfspw&sni=h.example.com&insecure=1&alpn=h3#hy2-1'
     ));
+
+  it('端口跳跃与证书指纹：解析为 sing-box 写法，分享时写回通用写法', () => {
+    const pin = 'ab'.repeat(32);
+    const c = expectRoundTripStable(
+      `hysteria2://pw@d.example.com:443?mport=443,20000-30000&hop_interval=15&pinSHA256=${pin}#n`
+    );
+    expect(c.hysteria2Settings).toEqual({ serverPorts: '443:443,20000:30000', hopInterval: '15s' });
+    expect(c.tlsSettings?.pinnedPeerCertSha256).toBe(pin);
+    const link = new URL(parser.generateUrl(c));
+    expect(link.searchParams.get('mport')).toBe('443,20000-30000');
+    expect(link.searchParams.get('hop_interval')).toBe('15');
+    expect(link.searchParams.get('pinSHA256')).toBe(pin);
+  });
+
+  it('官方多端口写法 host:443,20000-30000', () => {
+    const c = parser.parseUrl('hy2://pw@d.example.com:443,20000-30000/?sni=h.com#n');
+    expect(c).toMatchObject({ address: 'd.example.com', port: 443 });
+    expect(c.hysteria2Settings?.serverPorts).toBe('443:443,20000:30000');
+    expect(c.tlsSettings?.serverName).toBe('h.com');
+    expect(parser.parseUrl('hy2://pw@d.example.com:20000-30000#n')).toMatchObject({
+      port: 20000,
+      hysteria2Settings: { serverPorts: '20000:30000' },
+    });
+  });
+
+  it('无效的跳跃范围忽略，只用主端口', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const bad of ['30000-20000', '0-5', '1-2-3', 'abc', '70000'])
+      expect(
+        parser.parseUrl(`hy2://pw@a.com:443?mport=${bad}#n`).hysteria2Settings
+      ).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('参数中的空格写成 %20', () => {
+    const c = parser.parseUrl('hy2://pw@a.com:443?obfs=salamander&obfs-password=a%20b%2Bc#n');
+    expect(parser.generateUrl(c)).toContain('obfs-password=a%20b%2Bc');
+  });
 });
 
 describe('Shadowsocks', () => {

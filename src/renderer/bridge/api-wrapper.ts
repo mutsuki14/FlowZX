@@ -8,6 +8,7 @@ import { ErrorHandler } from '../lib/error-handler';
 import i18n from '../i18n';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
 import type { SubscriptionPreviewResult } from '../../shared/subscription-preview';
+import type { NodeFilter } from '../../shared/subscription-filter';
 import type { ApiResponse, ServerConfig, SubscriptionConfig } from './types';
 
 /**
@@ -254,7 +255,7 @@ export async function updateSubscriptionServers(subscriptionId: string): Promise
  */
 export async function previewSubscription(
   url: string,
-  opts: { viaProxy?: boolean; userAgent?: string }
+  opts: { viaProxy?: boolean; userAgent?: string } & NodeFilter
 ): Promise<SubscriptionPreviewResult> {
   try {
     return await api.subscription.preview(url, opts);

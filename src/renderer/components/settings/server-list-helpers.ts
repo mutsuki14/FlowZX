@@ -52,6 +52,7 @@ export interface ServerActionsContext {
   latencyMap: Record<string, number>;
   onSingleSpeedTest: (serverId: string, e: React.MouseEvent) => void;
   onCopyShareUrl: (server: ServerConfigWithId, e: React.MouseEvent) => void;
+  onShowQr: (server: ServerConfigWithId, e: React.MouseEvent) => void;
   onCloneServer?: (server: ServerConfigWithId) => void;
   onEditServer: (server: ServerConfigWithId) => void;
   onDelete: (serverId: string) => void;

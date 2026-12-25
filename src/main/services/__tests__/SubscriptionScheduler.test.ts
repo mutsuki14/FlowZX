@@ -240,4 +240,29 @@ describe('SubscriptionScheduler §2 自动刷新分流', () => {
     await run();
     expect(applyConfigForcingRestart).toHaveBeenCalledTimes(1); // 规则目标(被引用)被改 → 恒重启，虽 OFF
   });
+
+  it('节点过滤：只写入符合条件的节点；全部被过滤时不改动现有节点', async () => {
+    const withFilter = (exclude: string) =>
+      oneSubConfig({
+        subscriptions: [
+          { id: 'd', name: 'Direct', url: 'http://direct', autoUpdate: true, exclude },
+        ],
+      });
+    const servers = [
+      ss({ name: 'S', address: '1.1.1.1', subscriptionId: 'd' }),
+      ss({ name: 'N', address: '2.2.2.2', subscriptionId: 'd' }),
+      ss({ name: '剩余流量', address: '3.3.3.3', subscriptionId: 'd' }),
+    ];
+
+    const ok = makeScheduler(withFilter('剩余'), true);
+    ok.fetchSubscription.mockResolvedValue({ servers });
+    await ok.run();
+    const saved = ok.configManager.saveConfig.mock.calls[0][0] as { servers: { name: string }[] };
+    expect(saved.servers.map((s) => s.name)).toEqual(['S', 'N']);
+
+    const none = makeScheduler(withFilter('S,N,剩余'), true);
+    none.fetchSubscription.mockResolvedValue({ servers });
+    await none.run();
+    expect(none.configManager.saveConfig).not.toHaveBeenCalled();
+  });
 });

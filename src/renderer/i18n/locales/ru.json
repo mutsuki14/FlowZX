@@ -1474,7 +1474,8 @@
     "customEngine": "Ядро",
     "customXrayIntro": "Вставьте Xray outbound JSON (protocol + settings + streamSettings).",
     "customXrayIntroFull": "Выполняется во встроенном ядре Xray (sidecar), поэтому подходит любая комбинация только Xray — mKCP + finalmask, XHTTP downloadSettings, hysteria, wireguard… tag, proxySettings и sockopt.dialerProxy управляются FlowZ (для цепочек используйте предварительный прокси узла).",
-    "customXrayJsonInvalid": "Неверный JSON — нужен объект Xray outbound с полем \"protocol\""
+    "customXrayJsonInvalid": "Неверный JSON — нужен объект Xray outbound с полем \"protocol\"",
+    "showQr": "Показать QR-код"
   },
   "rules": {
     "ruleColumn": "Правило",
@@ -1857,9 +1858,16 @@
       "emptyTitle": "Подписка пуста",
       "emptyDetail": "Получено успешно, но пригодных узлов не найдено.",
       "unknownTitle": "Не удалось добавить",
-      "unknownDetail": "Не удалось проверить подписку. Повторите попытку позже или обратитесь к провайдеру."
+      "unknownDetail": "Не удалось проверить подписку. Повторите попытку позже или обратитесь к провайдеру.",
+      "filteredTitle": "После фильтра не осталось узлов",
+      "filteredDetail": "Все узлы отфильтрованы. Проверьте слова фильтра"
     },
-    "advancedSection": "Дополнительно"
+    "advancedSection": "Дополнительно",
+    "exclude": "Исключить узлы (необязательно)",
+    "excludePlaceholder": "например: expire,traffic",
+    "include": "Оставить только узлы (необязательно)",
+    "includePlaceholder": "например: Hong Kong,Japan",
+    "filterDesc": "По имени узла. Слова через запятую."
   },
   "localImport": {
     "title": "Ручной импорт",
@@ -1956,5 +1964,10 @@
     "takeoverDesc": "Системный прокси — для браузеров, TUN — для всех программ",
     "connect": "Запустите прокси",
     "connectDesc": "Нажмите круглую кнопку: красный цвет означает, что соединение установлено"
+  },
+  "qr": {
+    "hint": "Отсканируйте в FlowZX на другом устройстве или сохраните снимок экрана и импортируйте его там.",
+    "warning": "Код содержит данные для доступа. Показывайте его только тем, кому доверяете.",
+    "tooLong": "Слишком длинно для QR-кода. Скопируйте ссылку."
   }
 }

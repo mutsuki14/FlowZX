@@ -28,6 +28,37 @@ export interface IProtocolParser {
   generateUrl(config: ServerConfig): string;
 }
 
+/** Hysteria2 官方多端口写法 `host:443,20000-30000` → `host:443?mport=443,20000-30000`（前者 new URL 会抛错）。 */
+function expandHysteria2Ports(raw: string): string {
+  return raw.replace(
+    /^((?:hysteria2|hy2):\/\/[^/?#]+):(\d+)((?:[-,]\d+)+)(\/[^?#]*)?(?:\?([^#]*))?/i,
+    (_m, head, first, rest, path = '', query = '') =>
+      `${head}:${first}${path}?mport=${first}${rest}${query ? `&${query}` : ''}`
+  );
+}
+
+/** 分享链的端口跳跃范围 `443,20000-30000` → sing-box 的 `443:443,20000:30000`；任一段无效返回 null。 */
+function parseHopPorts(raw: string): string | null {
+  const parts = raw
+    .replace(/:/g, '-')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [low, high = low, ...extra] = part.split('-').map(Number);
+      const valid = [low, high].every((p) => Number.isInteger(p) && p >= 1 && p <= 65535);
+      return valid && extra.length === 0 && low <= high ? `${low}:${high}` : null;
+    });
+  return parts.length > 0 && !parts.includes(null) ? parts.join(',') : null;
+}
+
+/** 跳跃间隔 → 秒（裸数字按秒；`15-30` 区间取下限）；无效返回 null。 */
+function hopSeconds(raw: string): number | null {
+  const m = /^(\d+)(s|m|h)?(?:-\d+s?)?$/.exec(raw.trim());
+  const seconds = m ? Number(m[1]) * { s: 1, m: 60, h: 3600 }[(m[2] ?? 's') as 's' | 'm' | 'h'] : 0;
+  return seconds > 0 ? seconds : null;
+}
+
 export class ProtocolParser implements IProtocolParser {
   private logManager?: LogManager;
 
@@ -108,7 +139,7 @@ export class ProtocolParser implements IProtocolParser {
     try {
       // 裸 IPv6（无方括号）预处理泛化到全协议：原仅 ss:// 处理，vless/trojan/hy2 等裸 IPv6 链接
       // 会在 new URL() 直接 throw 整节点丢（issue #263 调查项）。无 '@' 的形态（vmess base64）原样返回。
-      url = this.preprocessBareIpv6(url);
+      url = this.preprocessBareIpv6(expandHysteria2Ports(url));
 
       const urlObj = new URL(url);
       let protocolStr = urlObj.protocol.replace(':', '');
@@ -333,6 +364,19 @@ export class ProtocolParser implements IProtocolParser {
       hysteria2Settings.network = network;
     }
 
+    // 端口跳跃
+    const mport = params.get('mport');
+    if (mport) {
+      const ports = parseHopPorts(mport);
+      if (ports) {
+        hysteria2Settings.serverPorts = ports;
+        const hop = hopSeconds(params.get('hop_interval') || params.get('hop-interval') || '');
+        if (hop) hysteria2Settings.hopInterval = `${hop}s`;
+      } else {
+        this.log('warn', `Hysteria2 节点 "${name}" 的端口跳跃范围（${mport}）无效，已忽略`);
+      }
+    }
+
     // 只有在有设置时才添加
     if (Object.keys(hysteria2Settings).length > 0) {
       config.hysteria2Settings = hysteria2Settings;
@@ -344,6 +388,9 @@ export class ProtocolParser implements IProtocolParser {
     if (!config.tlsSettings.serverName) {
       config.tlsSettings.serverName = params.get('sni') || params.get('peer') || address;
     }
+    // 证书指纹：sing-box 不支持整证书钉扎，这里只保存，供分享给使用 Xray 的安卓端
+    const pin = params.get('pinSHA256');
+    if (pin) config.tlsSettings.pinnedPeerCertSha256 = pin;
 
     return config;
   }
@@ -1170,7 +1217,8 @@ export class ProtocolParser implements IProtocolParser {
     config: ServerConfig,
     params: URLSearchParams
   ): string {
-    const queryString = params.toString();
+    // 空格写成 %20 而非表单编码的 +：不少客户端（含本项目安卓端）会把 + 当字面加号
+    const queryString = params.toString().replace(/\+/g, '%20');
     const queryPart = queryString ? `?${queryString}` : '';
     return `${scheme}://${credentials}@${config.address}:${config.port}${queryPart}#${this.encodeShareName(
       config
@@ -1262,6 +1310,12 @@ export class ProtocolParser implements IProtocolParser {
       if (config.hysteria2Settings.network) {
         params.set('network', config.hysteria2Settings.network);
       }
+      const ports = parseHopPorts(config.hysteria2Settings.serverPorts ?? '');
+      if (ports) {
+        params.set('mport', ports.replace(/\b(\d+):\1\b/g, '$1').replace(/:/g, '-'));
+        const hop = hopSeconds(config.hysteria2Settings.hopInterval ?? '');
+        if (hop) params.set('hop_interval', String(hop));
+      }
     }
 
     if (config.tlsSettings) {
@@ -1273,6 +1327,9 @@ export class ProtocolParser implements IProtocolParser {
       }
       if (config.tlsSettings.alpn && config.tlsSettings.alpn.length > 0) {
         params.set('alpn', config.tlsSettings.alpn.join(','));
+      }
+      if (config.tlsSettings.pinnedPeerCertSha256) {
+        params.set('pinSHA256', config.tlsSettings.pinnedPeerCertSha256);
       }
     }
 

@@ -160,6 +160,9 @@ export interface SubscriptionConfig {
   updateViaProxy?: boolean;
   // 订阅优先使用的内核：'sing-box'（默认，仅必须特性走 Xray）或 'xray'（兼容节点自动启用 useXrayCore，不兼容协议仍走 sing-box）。
   preferredCore?: SubscriptionPreferredCore;
+  // 按节点名称过滤（关键词以逗号分隔）：只保留 / 排除。规则见 shared/subscription-filter。
+  include?: string;
+  exclude?: string;
   // 订阅流量/到期信息（从 Subscription-UserInfo header 解析）
   userInfo?: {
     upload?: number; // 已上传字节

@@ -1474,7 +1474,8 @@
     "customEngine": "内核",
     "customXrayIntro": "粘贴一份 Xray outbound JSON（protocol + settings + streamSettings）。",
     "customXrayIntroFull": "由随包 Xray 内核（sidecar）运行，任何 Xray 独有组合都可用——mKCP + finalmask、XHTTP downloadSettings、hysteria、wireguard……tag、proxySettings 与 sockopt.dialerProxy 由 FlowZ 接管（链式代理请用节点的前置代理）。",
-    "customXrayJsonInvalid": "JSON 无效——必须是含 \"protocol\" 字段的 Xray outbound 对象"
+    "customXrayJsonInvalid": "JSON 无效——必须是含 \"protocol\" 字段的 Xray outbound 对象",
+    "showQr": "显示二维码"
   },
   "rules": {
     "ruleColumn": "规则",
@@ -1857,9 +1858,16 @@
       "emptyTitle": "订阅为空",
       "emptyDetail": "拉取成功但没有可用节点",
       "unknownTitle": "添加失败",
-      "unknownDetail": "无法验证订阅，请稍后重试或联系机场"
+      "unknownDetail": "无法验证订阅，请稍后重试或联系机场",
+      "filteredTitle": "过滤后没有剩余节点",
+      "filteredDetail": "所有节点都被过滤掉了，请检查过滤关键词"
     },
-    "advancedSection": "高级"
+    "advancedSection": "高级",
+    "exclude": "排除节点（可选）",
+    "excludePlaceholder": "如：剩余,到期,官网",
+    "include": "只保留节点（可选）",
+    "includePlaceholder": "如：香港,日本",
+    "filterDesc": "按节点名称匹配，多个关键词用逗号分隔。"
   },
   "localImport": {
     "title": "手动导入",
@@ -1956,5 +1964,10 @@
     "takeoverDesc": "浏览器用「系统代理」，所有程序用「TUN 网卡」",
     "connect": "开启代理",
     "connectDesc": "点右侧圆形按钮，变红即已连接"
+  },
+  "qr": {
+    "hint": "用另一台设备的 FlowZX 扫码导入，或保存截图后导入。",
+    "warning": "二维码包含访问凭据，不要发给不信任的人。",
+    "tooLong": "内容过长，无法生成二维码，请改用复制链接。"
   }
 }

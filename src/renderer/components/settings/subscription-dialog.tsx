@@ -60,6 +60,8 @@ export function SubscriptionDialog({
   const [userAgent, setUserAgent] = useState('');
   const [updateViaProxy, setUpdateViaProxy] = useState(false); // per-sub 经代理更新（默认关）
   const [preferredCore, setPreferredCore] = useState<SubscriptionPreferredCore>('sing-box');
+  const [include, setInclude] = useState('');
+  const [exclude, setExclude] = useState('');
   const [appVersion, setAppVersion] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   // 字段级校验错误内联展示（§6：可归位到字段的错误不走 toast 通知流，就地红框+红字）。
@@ -91,6 +93,8 @@ export function SubscriptionDialog({
         setUserAgent(subscription.userAgent ?? '');
         setUpdateViaProxy(subscription.updateViaProxy ?? false);
         setPreferredCore(subscription.preferredCore ?? 'sing-box');
+        setInclude(subscription.include ?? '');
+        setExclude(subscription.exclude ?? '');
       } else {
         setName(draft?.name ?? '');
         setUrl(draft?.url ?? '');
@@ -98,6 +102,8 @@ export function SubscriptionDialog({
         setUserAgent('');
         setUpdateViaProxy(false);
         setPreferredCore('sing-box');
+        setInclude('');
+        setExclude('');
       }
     }
   }, [open, subscription, draft]);
@@ -127,6 +133,8 @@ export function SubscriptionDialog({
         ...(updateViaProxy ? { updateViaProxy: true } : {}),
         // 仅 'xray' 才写入（默认 'sing-box' = 不带字段，兼容存量）。
         ...(preferredCore === 'xray' ? { preferredCore: 'xray' } : {}),
+        ...(include.trim() ? { include: include.trim() } : {}),
+        ...(exclude.trim() ? { exclude: exclude.trim() } : {}),
       });
       // 仅保存成功才关窗；失败(ok:false)保留对话框与已填内容，免用户重填。onSave 返回 void（旧契约）时按成功关窗。
       if (!result || result.ok) {
@@ -158,7 +166,7 @@ export function SubscriptionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {isEditing ? <Edit className="h-5 w-5" /> : <LinkIcon className="h-5 w-5" />}
@@ -251,6 +259,26 @@ export function SubscriptionDialog({
               onChange={(e) => setUserAgent(e.target.value)}
             />
             <div className="text-[0.8rem] text-muted-foreground">{t('sub.userAgentDesc')}</div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="sub-exclude">{t('sub.exclude')}</Label>
+            <Input
+              id="sub-exclude"
+              placeholder={t('sub.excludePlaceholder')}
+              value={exclude}
+              onChange={(e) => setExclude(e.target.value)}
+            />
+            <Label htmlFor="sub-include" className="block pt-2">
+              {t('sub.include')}
+            </Label>
+            <Input
+              id="sub-include"
+              placeholder={t('sub.includePlaceholder')}
+              value={include}
+              onChange={(e) => setInclude(e.target.value)}
+            />
+            <div className="text-[0.8rem] text-muted-foreground">{t('sub.filterDesc')}</div>
           </div>
 
           {isEditing && subscription?.userInfo && (

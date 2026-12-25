@@ -1474,7 +1474,8 @@
     "customEngine": "Kernel",
     "customXrayIntro": "Paste a raw Xray outbound JSON (protocol + settings + streamSettings).",
     "customXrayIntroFull": "Runs on the bundled Xray core (sidecar), so any Xray-only combination works here — mKCP + finalmask, XHTTP downloadSettings, hysteria, wireguard… tag, proxySettings and sockopt.dialerProxy are managed by FlowZ (use the node chain / detour instead).",
-    "customXrayJsonInvalid": "Invalid JSON — must be an Xray outbound object with a \"protocol\" field"
+    "customXrayJsonInvalid": "Invalid JSON — must be an Xray outbound object with a \"protocol\" field",
+    "showQr": "Show QR code"
   },
   "rules": {
     "ruleColumn": "Rule",
@@ -1857,9 +1858,16 @@
       "emptyTitle": "Subscription is empty",
       "emptyDetail": "Fetched successfully but no usable nodes were found.",
       "unknownTitle": "Failed to add",
-      "unknownDetail": "Could not verify the subscription. Try again later or contact your provider."
+      "unknownDetail": "Could not verify the subscription. Try again later or contact your provider.",
+      "filteredTitle": "No nodes left after filtering",
+      "filteredDetail": "Every node was filtered out. Check the filter keywords"
     },
-    "advancedSection": "Advanced"
+    "advancedSection": "Advanced",
+    "exclude": "Exclude nodes (optional)",
+    "excludePlaceholder": "e.g. expire,traffic",
+    "include": "Keep only nodes (optional)",
+    "includePlaceholder": "e.g. Hong Kong,Japan",
+    "filterDesc": "Matches node names. Separate keywords with commas."
   },
   "localImport": {
     "title": "Manual Import",
@@ -1956,5 +1964,10 @@
     "takeoverDesc": "System proxy for browsers, TUN for every app",
     "connect": "Start the proxy",
     "connectDesc": "Click the round button; red means connected"
+  },
+  "qr": {
+    "hint": "Scan with FlowZX on another device, or save a screenshot and import it there.",
+    "warning": "The code contains access credentials. Share it only with people you trust.",
+    "tooLong": "This is too long for a QR code. Copy the link instead."
   }
 }

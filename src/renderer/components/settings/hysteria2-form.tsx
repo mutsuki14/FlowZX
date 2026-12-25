@@ -126,7 +126,7 @@ export function Hysteria2Form({ serverConfig, onSubmit }: Hysteria2FormProps) {
   });
 
   const handleSubmit = async (values: Hysteria2FormValues) => {
-    const serverConfig: any = {
+    const next: any = {
       protocol: 'hysteria2' as const,
       address: values.address,
       port: values.port,
@@ -138,6 +138,8 @@ export function Hysteria2Form({ serverConfig, onSubmit }: Hysteria2FormProps) {
         allowInsecure: values.tlsAllowInsecure,
         ech: values.ech ? true : undefined,
         echConfig: values.echConfig?.trim() || undefined,
+        // 表单不显示证书指纹，编辑后原样保留
+        pinnedPeerCertSha256: serverConfig?.tlsSettings?.pinnedPeerCertSha256,
       },
       hysteria2Settings: {
         upMbps: values.upMbps || undefined,
@@ -166,7 +168,7 @@ export function Hysteria2Form({ serverConfig, onSubmit }: Hysteria2FormProps) {
       },
     };
 
-    await onSubmit(serverConfig);
+    await onSubmit(next);
   };
 
   const isObfsEnabled = form.watch('obfsEnabled');

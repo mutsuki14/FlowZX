@@ -1474,7 +1474,8 @@
     "customEngine": "هسته",
     "customXrayIntro": "یک JSON خروجی Xray (protocol + settings + streamSettings) جای‌گذاری کنید.",
     "customXrayIntroFull": "با هسته Xray همراه برنامه (sidecar) اجرا می‌شود، پس هر ترکیب مختص Xray قابل استفاده است — mKCP + finalmask، XHTTP downloadSettings، hysteria، wireguard… مقادیر tag، proxySettings و sockopt.dialerProxy توسط FlowZ مدیریت می‌شوند (برای زنجیره از پروکسی پیشین گره استفاده کنید).",
-    "customXrayJsonInvalid": "JSON نامعتبر است — باید شیء خروجی Xray با فیلد \"protocol\" باشد"
+    "customXrayJsonInvalid": "JSON نامعتبر است — باید شیء خروجی Xray با فیلد \"protocol\" باشد",
+    "showQr": "نمایش کد QR"
   },
   "rules": {
     "ruleColumn": "قانون",
@@ -1857,9 +1858,16 @@
       "emptyTitle": "اشتراک خالی است",
       "emptyDetail": "دریافت موفق بود اما هیچ نود قابل‌استفاده‌ای یافت نشد",
       "unknownTitle": "افزودن ناموفق بود",
-      "unknownDetail": "اشتراک قابل تأیید نیست؛ بعداً دوباره تلاش کنید یا با ارائه‌دهنده تماس بگیرید"
+      "unknownDetail": "اشتراک قابل تأیید نیست؛ بعداً دوباره تلاش کنید یا با ارائه‌دهنده تماس بگیرید",
+      "filteredTitle": "پس از پالایش گره‌ای نماند",
+      "filteredDetail": "همهٔ گره‌ها حذف شدند. کلیدواژه‌ها را بررسی کنید"
     },
-    "advancedSection": "پیشرفته"
+    "advancedSection": "پیشرفته",
+    "exclude": "حذف گره‌ها (اختیاری)",
+    "excludePlaceholder": "مثلاً expire,traffic",
+    "include": "فقط این گره‌ها (اختیاری)",
+    "includePlaceholder": "مثلاً Hong Kong,Japan",
+    "filterDesc": "بر اساس نام گره. کلیدواژه‌ها را با ویرگول جدا کنید."
   },
   "localImport": {
     "title": "ورود دستی",
@@ -1956,5 +1964,10 @@
     "takeoverDesc": "پروکسی سیستم برای مرورگرها، TUN برای همهٔ برنامه‌ها",
     "connect": "شروع پروکسی",
     "connectDesc": "دکمهٔ گرد را بزنید؛ رنگ قرمز یعنی متصل است"
+  },
+  "qr": {
+    "hint": "با FlowZX در دستگاه دیگر اسکن کنید یا از آن نماگرفت بگیرید و آنجا وارد کنید.",
+    "warning": "این کد شامل اطلاعات دسترسی است؛ فقط به افراد مورد اعتماد بدهید.",
+    "tooLong": "برای کد QR بیش از حد طولانی است. پیوند را رونوشت کنید."
   }
 }

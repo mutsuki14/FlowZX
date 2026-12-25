@@ -1474,7 +1474,8 @@
     "customEngine": "核心",
     "customXrayIntro": "貼上一份 Xray outbound JSON（protocol + settings + streamSettings）。",
     "customXrayIntroFull": "由隨包 Xray 核心（sidecar）執行，任何 Xray 獨有組合都可用——mKCP + finalmask、XHTTP downloadSettings、hysteria、wireguard……tag、proxySettings 與 sockopt.dialerProxy 由 FlowZ 接管（鏈式代理請用節點的前置代理）。",
-    "customXrayJsonInvalid": "JSON 無效——必須是含 \"protocol\" 欄位的 Xray outbound 物件"
+    "customXrayJsonInvalid": "JSON 無效——必須是含 \"protocol\" 欄位的 Xray outbound 物件",
+    "showQr": "顯示 QR Code"
   },
   "rules": {
     "ruleColumn": "規則",
@@ -1857,9 +1858,16 @@
       "emptyTitle": "訂閱為空",
       "emptyDetail": "擷取成功但沒有可用節點",
       "unknownTitle": "新增失敗",
-      "unknownDetail": "無法驗證訂閱，請稍後重試或聯絡機場"
+      "unknownDetail": "無法驗證訂閱，請稍後重試或聯絡機場",
+      "filteredTitle": "過濾後沒有剩餘節點",
+      "filteredDetail": "所有節點都被過濾掉了，請檢查過濾關鍵字"
     },
-    "advancedSection": "進階"
+    "advancedSection": "進階",
+    "exclude": "排除節點（可選）",
+    "excludePlaceholder": "如：剩余,到期,官网",
+    "include": "只保留節點（可選）",
+    "includePlaceholder": "如：香港,日本",
+    "filterDesc": "依節點名稱比對，多個關鍵字用逗號分隔。"
   },
   "localImport": {
     "title": "手動匯入",
@@ -1956,5 +1964,10 @@
     "takeoverDesc": "瀏覽器用「系統代理」，所有程式用「TUN 網卡」",
     "connect": "開啟代理",
     "connectDesc": "點右側圓形按鈕，變紅即已連線"
+  },
+  "qr": {
+    "hint": "用另一台裝置的 FlowZX 掃描匯入，或儲存截圖後匯入。",
+    "warning": "QR Code 包含存取憑證，不要傳給不信任的人。",
+    "tooLong": "內容過長，無法產生 QR Code，請改用複製連結。"
   }
 }

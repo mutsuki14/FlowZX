@@ -2,11 +2,12 @@
 
 **简体中文** · [English](RELEASE.en.md)
 
-本文说明如何发布 FlowZX 新版本。发布由 GitHub Actions 的 Release 工作流（`.github/workflows/release.yml`）完成：推送 `v*` tag，或在 `main` 上手动运行该工作流。它在三个平台上打包，并直接发布 GitHub Release。本地打包只用于验证，不会发布。
+本文说明如何发布 FlowZX 新版本。发布由 GitHub Actions 的 Release 工作流（`.github/workflows/release.yml`）完成：推送 `v*` tag，或在 `main` 上手动运行该工作流。它打包桌面三个平台和 Android，并直接发布 GitHub Release。本地打包只用于验证，不会发布。
 
 ## 前置要求
 
-- **GitHub Actions 已启用**：本仓库已启用；若在 Settings → Actions → General 中被禁用，工作流不会运行。Release 使用内置的 `GITHUB_TOKEN` 创建 tag 和 Release（工作流已声明 `contents: write`），无需配置 secret。
+- **GitHub Actions 已启用**：本仓库已启用；若在 Settings → Actions → General 中被禁用，工作流不会运行。Release 使用内置的 `GITHUB_TOKEN` 创建 tag 和 Release（工作流已声明 `contents: write`）。
+- **Android 签名**：需要 `ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四个 secret，以及仓库变量 `ANDROID_RELEASE_ENABLED=true`，本仓库均已配置。Secret 写入后无法读出，请另外离线保管一份密钥文件：密钥丢失后，用户只能卸载重装才能升级。
 - **推送权限**：能推送到 `main` 和推送 tag。
 - **Node.js 26**：与 CI 一致。
 - **Go 1.24 及以上**：本地打包时用于编译提权助手；缺少时跳过，打出的包不含提权助手。CI 中已提供 Go。
@@ -17,11 +18,11 @@
 |---|---|---|
 | CI（`ci.yml`） | 推送到 `main`、向 `main` 发起的 PR、手动运行 | 在 macOS 与 Windows 上运行 lint、单元测试和构建 |
 | Package（`package.yml`） | 同上，但推送和 PR 只在改动涉及打包输入时触发（`package.json`、`package-lock.json`、`electron-builder.json`、`scripts/`、`helper*/`、`build/`、`resources/`、`src/shared/core-manifest.json`、`.github/workflows/`） | PR：`electron-builder --dir` 冒烟；推送 / 手动：Windows 与 macOS 完整打包，并上传 Windows 安装包（保留 3 天） |
-| Release（`release.yml`） | 推送 `v*` tag；在 `main` 上手动运行 | 在 Windows / macOS / Linux 上打包并发布 GitHub Release |
+| Release（`release.yml`） | 推送 `v*` tag；在 `main` 上手动运行 | 打包 Windows / macOS / Linux / Android 并发布 GitHub Release |
 
 ## 发布步骤
 
-1. **更新版本号**。下面的命令同时更新 `package.json` 与 `package-lock.json`，不会创建 commit 或 tag：
+1. **更新版本号**。下面的命令同时更新 `package.json` 与 `package-lock.json`，不会创建 commit 或 tag；`android/app/build.gradle.kts` 中的 `versionName` 与 `versionCode`（主版本×10000 + 次版本×100 + 修订号）需要手动修改，与 `package.json` 不一致时 Android 构建会失败：
 
    ```bash
    npm version patch --no-git-tag-version   # 或 minor / major / 指定版本号
@@ -35,13 +36,14 @@
    - **推送 tag**：在 `main` 上运行 `npm run release:tag`。`scripts/push-release.js` 读取 `package.json` 的版本号，创建附注 tag `v<版本>` 并推送到 `origin`。`npm run release:tag -- -y` 跳过确认；`npm run release:tag -- -u` 删除并重新推送已存在的同名 tag；`npm run release:tag:update` 等同于 `-- -y -u`。tag 必须与 `package.json` 版本一致：不一致时工作流只给出警告，安装包文件名仍按 `package.json`；安装后应用版本仍是 `package.json` 的版本，而应用内更新按 tag 判断，会反复提示同一「新版本」。
    - **手动运行**：在 Actions 页选择 Release →「Run workflow」，分支选 `main`（也可经 API 触发 `workflow_dispatch`）。版本取自 `package.json`，构建完成后在该 commit 上创建 tag `v<版本>` 并发布，这个 tag 不会再次触发 Release。该 tag 已存在且指向其他 commit 时工作流会失败，需要先升版本号；指向同一 commit 时视为重跑。
 
-5. **检查 Release**：Releases 页应出现 `Release <版本>`（非 draft、非 prerelease），并包含 6 个安装包：
+5. **检查 Release**：Releases 页应出现 `Release <版本>`（非 draft、非 prerelease），并包含 9 个安装包和 `SHA256SUMS.txt`（全部安装包的校验值）：
 
    | 平台 | 文件 |
    |---|---|
    | Windows x64 | `FlowZ-<版本>-win-x64-setup.exe`、`FlowZ-<版本>-win-x64-portable.exe` |
    | macOS | `FlowZ-<版本>-mac-arm64.dmg`、`FlowZ-<版本>-mac-x64.dmg` |
    | Linux x86_64 | `FlowZ-<版本>-linux-x86_64.AppImage`、`FlowZ-<版本>-linux-amd64.deb` |
+   | Android | `FlowZX-Android-v<版本>.apk`（通用）、`FlowZX-Android-arm64-v8a-v<版本>.apk`、`FlowZX-Android-armeabi-v7a-v<版本>.apk` |
 
    应用内的「检查更新」读取本仓库最近发布的非 prerelease Release，以 tag 判断版本，并按文件名挑选适合当前平台和安装形式的安装包，因此不要改动安装包的命名。
 
@@ -49,6 +51,7 @@
 
 - **meta**：确定版本号。tag 触发时取 tag 名；手动触发时取 `package.json`，并检查分支是否为 `main`、同名 tag 是否已指向其他 commit。
 - **release**：在 `windows-2022`、`macos-15`、`ubuntu-latest` 上并行执行 `npm ci`、`npm run build` 和 `npm run package:<平台>`。设置了 `REQUIRE_HELPER=1`，缺少 Go 时直接失败，不会发布不含提权助手的包。macOS 上再把 arm64 与 x64 的 `FlowZ.app` 分别用 `codesign` 做 ad-hoc 签名，并用 `hdiutil` 打成 DMG（内附首次打开说明），缺少任一架构即失败。
+- **android**：构建并签名 APK，并核对签名证书与已发布版本一致，不一致即失败。只有设置了 `ANDROID_RELEASE_ENABLED=true` 才运行；未设置时只发布桌面版。
 - **create-release**：用 `softprops/action-gh-release` 发布 `v<版本>` 的 Release 并上传全部安装包。
 
 ## 本地打包（只验证，不发布）

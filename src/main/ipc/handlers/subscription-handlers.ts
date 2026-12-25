@@ -12,6 +12,7 @@ import {
   applyPreferredCoreToExistingServers,
   applySubscriptionPreferredCore,
 } from '../../../shared/xray';
+import { filterServers, type NodeFilter } from '../../../shared/subscription-filter';
 import { DIRECT_SERVER_ID } from '../../../shared/direct-selection';
 import { pickViableFallbackExit } from '../../../shared/fallback-exit';
 import { mt } from '../../i18n';
@@ -155,10 +156,11 @@ export function registerSubscriptionHandlers(
           };
         }
 
-        const fetchedServers = applySubscriptionPreferredCore(
-          result.servers,
-          subscription.preferredCore
-        );
+        // 全部被过滤掉多半是关键词写错：报错并保留现有节点，不清空订阅
+        const filtered = filterServers(result.servers, subscription);
+        if (result.servers.length > 0 && filtered.length === 0)
+          throw new Error(mt('subFilterEmpty'));
+        const fetchedServers = applySubscriptionPreferredCore(filtered, subscription.preferredCore);
 
         // 获取原来的该订阅下的节点，按稳定指纹对账（不依赖显示名）
         const oldServers = config.servers.filter((s) => s.subscriptionId === subscription.id);
@@ -204,8 +206,8 @@ export function registerSubscriptionHandlers(
             deletedIds,
             result.failedProviders
           );
-          finalKeep = [...newServersToKeep, ...leftover];
-          finalDeleted = deleted - leftover.length;
+          finalKeep = filterServers([...newServersToKeep, ...leftover], subscription);
+          finalDeleted = deleted - (finalKeep.length - newServersToKeep.length);
         }
         const otherServers = config.servers.filter((s) => s.subscriptionId !== subscription.id);
         config.servers = [...otherServers, ...finalKeep];
@@ -266,17 +268,19 @@ export function registerSubscriptionHandlers(
 
   // 订阅预检（新增订阅前先行，不写 config）：拉取+解析 URL 返回节点数或分类错误，成功才建记录（避免先加后删闪现）。
   registerIpcHandler<
-    { url: string; viaProxy?: boolean; userAgent?: string },
+    { url: string; viaProxy?: boolean; userAgent?: string } & NodeFilter,
     SubscriptionPreviewResult
   >(
     IPC_CHANNELS.SUBSCRIPTION_PREVIEW,
     async (
       _event: IpcMainInvokeEvent,
-      args: { url: string; viaProxy?: boolean; userAgent?: string }
+      args: { url: string; viaProxy?: boolean; userAgent?: string } & NodeFilter
     ) => {
       return subscriptionService.previewSubscription(args.url, {
         viaProxy: args.viaProxy,
         userAgent: args.userAgent,
+        include: args.include,
+        exclude: args.exclude,
       });
     }
   );

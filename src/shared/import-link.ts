@@ -70,3 +70,8 @@ export function parseImportText(raw: string): ImportDraft | null {
   }
   return { kind: 'text', text };
 }
+
+/** 订阅的一键导入链接，用于生成二维码（安卓端同格式）。 */
+export function subscriptionShareLink(name: string, url: string): string {
+  return `${OWN_IMPORT_SCHEME}://install-config?url=${encodeURIComponent(url)}&name=${encodeURIComponent(name)}`;
+}

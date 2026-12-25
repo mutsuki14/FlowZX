@@ -20,6 +20,7 @@ import { parseXrayJson, xrayOutboundIdentity, type XrayJsonParseResult } from '.
 import { isXrayCustomNode } from '../../shared/xray';
 import { isServerComplete } from '../../shared/server-completeness';
 import { normalizeDuration } from '../../shared/duration';
+import { filterServers, type NodeFilter } from '../../shared/subscription-filter';
 import {
   classifySubscriptionError,
   type SubscriptionPreviewResult,
@@ -1323,7 +1324,7 @@ export class SubscriptionService {
    */
   async previewSubscription(
     url: string,
-    opts: { viaProxy?: boolean; userAgent?: string }
+    opts: { viaProxy?: boolean; userAgent?: string } & NodeFilter
   ): Promise<SubscriptionPreviewResult> {
     const viaProxy = opts.viaProxy ?? false;
     const userAgent = opts.userAgent?.trim() || defaultSubscriptionUserAgent();
@@ -1341,7 +1342,8 @@ export class SubscriptionService {
         userAgent,
         throwOnEmpty: true,
       });
-      return { ok: true, nodeCount: servers.length };
+      const nodeCount = filterServers(servers, opts).length;
+      return nodeCount > 0 ? { ok: true, nodeCount } : { ok: false, errorKind: 'filtered' };
     } catch (err: any) {
       // 摊平错误信号交纯分类器（不自己判分类）：message + code(err.code ?? cause.code) + 从
       // 'HTTP Error: NNN'（fetchSubscriptionText 的 HTTP 失败文案 `HTTP Error: ${status} ${statusText}`）提 status。

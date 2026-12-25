@@ -30,6 +30,7 @@ import type {
   UnlockInvalidatedPayload,
 } from '../../shared/unlock-detection';
 import type { SubscriptionPreviewResult } from '../../shared/subscription-preview';
+import type { NodeFilter } from '../../shared/subscription-filter';
 import type { WarpWireGuardDraft } from '../../shared/warp';
 import type { BackupCategory } from '../../shared/backup-categories';
 import type { TailscaleStatusEvent, TailscaleStatusSnapshot } from '../../shared/tailscale-status';
@@ -880,12 +881,14 @@ export const subscriptionApi = {
    */
   async preview(
     url: string,
-    opts: { viaProxy?: boolean; userAgent?: string }
+    opts: { viaProxy?: boolean; userAgent?: string } & NodeFilter
   ): Promise<SubscriptionPreviewResult> {
     return ipcClient.invoke(IPC_CHANNELS.SUBSCRIPTION_PREVIEW, {
       url,
       viaProxy: opts.viaProxy,
       userAgent: opts.userAgent,
+      include: opts.include,
+      exclude: opts.exclude,
     });
   },
 };

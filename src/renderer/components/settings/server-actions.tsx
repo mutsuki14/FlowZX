@@ -14,7 +14,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { Edit, Trash2, Copy, CopyPlus, Zap } from 'lucide-react';
+import { Edit, Trash2, Copy, CopyPlus, QrCode, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { isSpeedTestable, isEndpointProtocol } from '../../../shared/endpoint-routes';
 import { ActionTip } from '../ui/tooltip';
@@ -37,6 +37,7 @@ export function ServerActions({
   isTestingSpeed,
   onSingleSpeedTest,
   onCopyShareUrl,
+  onShowQr,
   onCloneServer,
   onEditServer,
   onDelete,
@@ -69,18 +70,30 @@ export function ServerActions({
           </span>
         </ActionTip>
       )}
-      {/* 无分享链接的协议(ProtocolParser.generateUrl 无对应分支)隐藏复制按钮 */}
+      {/* 无分享链接的协议(ProtocolParser.generateUrl 无对应分支)隐藏复制与二维码按钮 */}
       {hasShareLink(server.protocol) && (
-        <ActionTip label={t('servers.copyShareUrl')}>
-          <button
-            type="button"
-            className="nd-act"
-            aria-label={t('servers.copyShareUrl')}
-            onClick={(e) => onCopyShareUrl(server, e)}
-          >
-            <Copy />
-          </button>
-        </ActionTip>
+        <>
+          <ActionTip label={t('servers.copyShareUrl')}>
+            <button
+              type="button"
+              className="nd-act"
+              aria-label={t('servers.copyShareUrl')}
+              onClick={(e) => onCopyShareUrl(server, e)}
+            >
+              <Copy />
+            </button>
+          </ActionTip>
+          <ActionTip label={t('servers.showQr')}>
+            <button
+              type="button"
+              className="nd-act"
+              aria-label={t('servers.showQr')}
+              onClick={(e) => onShowQr(server, e)}
+            >
+              <QrCode />
+            </button>
+          </ActionTip>
+        </>
       )}
       {/* 组网节点（tailscale/warp/wg endpoint）不显克隆：由 mesh 登录管理、克隆到手动无意义（用户反馈）。 */}
       {onCloneServer && !isEndpointProtocol(server.protocol) && (

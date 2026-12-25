@@ -16,6 +16,7 @@ import {
 } from '@/bridge/api-wrapper';
 import type { ServerConfig, SubscriptionConfig } from '@/bridge/types';
 import type { SubscriptionErrorKind } from '@shared/subscription-preview';
+import { sameFilter } from '@shared/subscription-filter';
 import { buildSavedServers, buildClonedServer, type NewServerData } from './server-mutations';
 import { tailscaleSlotTaken, referencedServerIds } from '../../shared/endpoint-routes';
 import { isWarpServer, warpSlotTaken } from '../../shared/warp';
@@ -220,18 +221,18 @@ export function useServerActions() {
       // L-4：编辑保存重建对象须保留非表单字段——userInfo（流量）恒保留；条件 GET validators + hasProviders 仅 URL
       // 未变时保留（URL 变=不同资源，旧 validator 无意义、旧 hasProviders 可能错 → 丢弃走全量拉取）。否则 #92 新字段
       // 连同既有 userInfo 被全量替换抹掉（损失一次 304 优化）。
-      const urlUnchanged = subData.url === editingSub.url;
+      // 过滤条件变化同样丢弃：否则服务端答 304 时新条件不会生效。
+      const filterChanged = !sameFilter(subData, editingSub);
+      const canReuse = subData.url === editingSub.url && !filterChanged;
       const updatedSub: SubscriptionConfig = {
         ...subData,
         id: editingSub.id,
         createdAt: editingSub.createdAt,
         lastUpdated: editingSub.lastUpdated,
         ...(editingSub.userInfo ? { userInfo: editingSub.userInfo } : {}),
-        ...(urlUnchanged && editingSub.etag ? { etag: editingSub.etag } : {}),
-        ...(urlUnchanged && editingSub.lastModified
-          ? { lastModified: editingSub.lastModified }
-          : {}),
-        ...(urlUnchanged && editingSub.hasProviders !== undefined
+        ...(canReuse && editingSub.etag ? { etag: editingSub.etag } : {}),
+        ...(canReuse && editingSub.lastModified ? { lastModified: editingSub.lastModified } : {}),
+        ...(canReuse && editingSub.hasProviders !== undefined
           ? { hasProviders: editingSub.hasProviders }
           : {}),
       };
@@ -239,12 +240,15 @@ export function useServerActions() {
       // 失败（api-wrapper 已 toast）返回 ok:false → 对话框不关、留住用户输入。
       if (!res.success) return { ok: false };
       await loadConfig();
+      if (filterChanged) await updateSubscriptionServers(updatedSub.id);
       return { ok: true, sub: updatedSub };
     }
     // 预检先行：add 前用 URL 拉取+解析（**不写 config、不建记录**），成功才建记录，失败留窗 + 分类错误（无先加后删闪现）。
     const pre = await apiPreviewSubscription(subData.url, {
       viaProxy: subData.updateViaProxy,
       userAgent: subData.userAgent,
+      include: subData.include,
+      exclude: subData.exclude,
     });
     if (!pre.ok) {
       // 不建任何记录 → 对话框据 errorKind/httpStatus 展示错误、留窗；无闪现节点。

@@ -22,11 +22,12 @@ export type SubscriptionErrorKind =
   | 'toolarge' // 响应体积超上限
   | 'parse' // 拉到内容但非有效订阅格式
   | 'empty' // 解析成功但 0 节点
+  | 'filtered' // 有节点，但全部被名称过滤掉
   | 'unknown'; // 未归类
 
 export interface SubscriptionPreviewResult {
   ok: boolean;
-  /** ok=true：解析出的可用节点数。 */
+  /** ok=true：解析并过滤后的可用节点数。 */
   nodeCount?: number;
   /** ok=false：错误分类。 */
   errorKind?: SubscriptionErrorKind;
@@ -115,5 +116,6 @@ export const SUBSCRIPTION_ERROR_I18N_KEY: Record<
   toolarge: { title: 'sub.preview.toolargeTitle', detail: 'sub.preview.toolargeDetail' },
   parse: { title: 'sub.preview.parseTitle', detail: 'sub.preview.parseDetail' },
   empty: { title: 'sub.preview.emptyTitle', detail: 'sub.preview.emptyDetail' },
+  filtered: { title: 'sub.preview.filteredTitle', detail: 'sub.preview.filteredDetail' },
   unknown: { title: 'sub.preview.unknownTitle', detail: 'sub.preview.unknownDetail' },
 };

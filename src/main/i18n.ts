@@ -31,6 +31,14 @@ const MESSAGES = {
     ru: 'FlowZ — графическое приложение, которому нужна среда рабочего стола; сервер отображения (DISPLAY/Wayland) не обнаружен. Чтобы узнать версию, выполните: flowz --version',
     fa: 'FlowZ یک برنامهٔ گرافیکی است و به محیط دسکتاپ نیاز دارد؛ هیچ سرور نمایشی (DISPLAY/Wayland) شناسایی نشد. برای دیدن نسخه اجرا کنید: flowz --version',
   },
+  // —— 订阅更新（subscription-handlers 抛给渲染端 toast） ——
+  subFilterEmpty: {
+    'zh-CN': '过滤后没有剩余节点，已保留原有节点，请检查过滤关键词',
+    'zh-TW': '過濾後沒有剩餘節點，已保留原有節點，請檢查過濾關鍵字',
+    'en-US': 'No nodes left after filtering. Existing nodes were kept. Check the filter keywords',
+    ru: 'После фильтра не осталось узлов. Прежние узлы сохранены. Проверьте слова фильтра',
+    fa: 'پس از پالایش گره‌ای نماند. گره‌های قبلی حفظ شدند. کلیدواژه‌ها را بررسی کنید',
+  },
   // —— 本地导入文件对话框（subscription-handlers，dialog.showOpenDialog title/filters 跟随系统语言） ——
   localImportPickTitle: {
     'zh-CN': '选择配置文件',
