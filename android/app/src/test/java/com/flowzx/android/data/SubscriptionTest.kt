@@ -5,7 +5,6 @@ import com.flowzx.android.model.ServerNode
 import com.flowzx.android.vpn.OutboundBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,7 +32,7 @@ class SubscriptionTest {
               short-id: 0123
           - {name: trojan, type: trojan, server: t.test.com, port: 443, password: "p@ss/#1", sni: s.test.com, skip-cert-verify: true}
           - {name: ss, type: ss, server: s.test.com, port: 8388, cipher: aes-256-gcm, password: "012345"}
-          - {name: hy2, type: hysteria2, server: h.test.com, port: 443, password: x}
+          - {name: hy2, type: hysteria2, server: h.test.com, port: 443, password: x, obfs: salamander, obfs-password: secret, ports: 20000-30000, up: "30 Mbps", down: 1 gbps, sni: s.test.com}
           - {name: broken, type: vless}
         rules:
           - MATCH,DIRECT
@@ -58,7 +57,20 @@ class SubscriptionTest {
         assertTrue("\"password\":\"p@ss/#1\"" in json(nodes.getValue("trojan")))
         assertTrue(OutboundBuilder.ignoresInsecure(nodes.getValue("trojan")))
         assertTrue("\"password\":\"012345\"" in json(nodes.getValue("ss")))
-        assertNotNull(OutboundBuilder.problem(nodes.getValue("hy2")))
+        val hy2 = json(nodes.getValue("hy2"))
+        for (s in listOf("\"auth\":\"x\"", "\"password\":\"secret\"", "20000-30000", "30 mbps", "1000 mbps", "s.test.com")) {
+            assertTrue("$s in $hy2", s in hy2)
+        }
+    }
+
+    @Test
+    fun filtersByName() {
+        val names = listOf("香港 01", "HK 02", "剩余流量：10G", "官网 a.com", "日本 01")
+        fun run(include: String, exclude: String) = NodeFilter.apply(names, include, exclude) { it }
+        assertEquals(names, run("", " , "))
+        assertEquals(listOf("香港 01", "HK 02", "日本 01"), run("", "剩余，官网"))
+        assertEquals(listOf("香港 01", "HK 02"), run("香港|hk", "流量"))
+        assertTrue(run("不存在", "").isEmpty())
     }
 
     @Test

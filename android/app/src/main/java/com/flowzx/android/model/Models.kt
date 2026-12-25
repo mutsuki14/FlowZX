@@ -48,6 +48,8 @@ data class SubscriptionItem(
     val name: String,
     val url: String,
     val userAgent: String = "",
+    val include: String = "", // 名称关键词过滤，见 NodeFilter
+    val exclude: String = "",
     val lastUpdated: Long = System.currentTimeMillis(),
     val nodeCount: Int = 0,
     val userInfo: SubscriptionUserInfo? = null

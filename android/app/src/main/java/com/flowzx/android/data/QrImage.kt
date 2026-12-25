@@ -1,19 +1,38 @@
 package com.flowzx.android.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.EncodeHintType
 import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object QrImage {
+    /** 内容超出二维码容量时返回 null。 */
+    fun matrix(text: String, size: Int = 800): BitMatrix? = runCatching {
+        val hints = HashMap<EncodeHintType, Any>()
+        hints[EncodeHintType.MARGIN] = 2
+        if (text.any { it.code > 127 }) hints[EncodeHintType.CHARACTER_SET] = "UTF-8"
+        QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints)
+    }.getOrNull()
+
+    fun encode(text: String): Bitmap? = matrix(text)?.let { m ->
+        val pixels = IntArray(m.width * m.height) { i ->
+            if (m[i % m.width, i / m.width]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        Bitmap.createBitmap(pixels, m.width, m.height, Bitmap.Config.RGB_565)
+    }
+
     /** 识别相册图片中的二维码，全程在本机完成；没有二维码返回 null。 */
     suspend fun decode(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {

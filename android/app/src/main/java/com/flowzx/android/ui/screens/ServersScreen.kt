@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.QrCode
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -94,6 +96,7 @@ import com.flowzx.android.ui.components.ConduitChip
 import com.flowzx.android.ui.components.ConduitPill
 import com.flowzx.android.ui.components.ConduitSegmentedControl
 import com.flowzx.android.ui.components.ConfirmDialog
+import com.flowzx.android.ui.components.QrDialog
 import com.flowzx.android.ui.components.SignalBars
 import com.flowzx.android.ui.components.formatBytes
 import com.flowzx.android.ui.theme.LocalConduitColors
@@ -147,6 +150,7 @@ fun ServersScreen(repository: FlowzxRepository) {
     var isRefreshingSub by remember { mutableStateOf(false) }
     var subError by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var qr by remember { mutableStateOf<Pair<String, String>?>(null) } // 标题 to 内容
 
     var confirmDeleteSub by remember { mutableStateOf<SubscriptionItem?>(null) }
 
@@ -370,6 +374,9 @@ fun ServersScreen(repository: FlowzxRepository) {
                                 }
                             }
                         }) { Icon(Icons.Rounded.Refresh, str(R.string.sub_refresh), tint = c.flow, modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { qr = activeSub.name to ImportPayload.shareLink(activeSub.name, activeSub.url) }) {
+                            Icon(Icons.Rounded.QrCode, str(R.string.show_qr), tint = c.fgDim, modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { editingSub = activeSub }) {
                             Icon(Icons.Rounded.Edit, str(R.string.sub_edit), tint = c.fgDim, modifier = Modifier.size(18.dp))
                         }
@@ -509,8 +516,8 @@ fun ServersScreen(repository: FlowzxRepository) {
                 initial = null,
                 draft = subDraft,
                 onDismiss = { showAddSubDialog = false; subDraft = null },
-                onConfirm = { name, url, ua ->
-                    repository.addSubscription(name, url, ua).map { count ->
+                onConfirm = { name, url, ua, include, exclude ->
+                    repository.addSubscription(name, url, ua, include, exclude).map { count ->
                         showAddSubDialog = false
                         subDraft = null
                         repository.notify(str(R.string.sub_added, name, count))
@@ -525,13 +532,19 @@ fun ServersScreen(repository: FlowzxRepository) {
         SubscriptionEditorDialog(
             initial = sub,
             onDismiss = { editingSub = null },
-            onConfirm = { name, url, ua ->
-                repository.updateSubscription(sub.id, name, url, ua)
+            onConfirm = { name, url, ua, include, exclude ->
+                if (repository.updateSubscription(sub.id, name, url, ua, include, exclude)) {
+                    subError = repository.refreshSubscription(sub.id).exceptionOrNull()
+                        ?.let { str(R.string.sub_update_failed, name, it.message) }
+                    if (subError == null) repository.notify(str(R.string.sub_updated, name))
+                }
                 editingSub = null
                 Result.success(Unit)
             }
         )
     }
+
+    qr?.let { (title, content) -> QrDialog(title, content) { qr = null } }
 
     confirmDeleteSub?.let { sub ->
         ConfirmDialog(
@@ -631,7 +644,9 @@ fun ServersScreen(repository: FlowzxRepository) {
             title = { Text(node.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutboundBuilder.problem(node)?.let { Text(it, fontSize = 12.sp, color = c.warn) }
+                    val problem = OutboundBuilder.problem(node)
+                        ?: if (OutboundBuilder.ignoresInsecure(node)) str(R.string.insecure_note) else null
+                    problem?.let { Text(it, fontSize = 12.sp, color = c.warn) }
                     ActionRow(str(R.string.test_node), Icons.Rounded.Speed) {
                         scope.launch { repository.testSingleLatency(node.id) }
                         actionNode = null
@@ -640,7 +655,12 @@ fun ServersScreen(repository: FlowzxRepository) {
                         repository.togglePinServer(node.id)
                         actionNode = null
                     }
-                    if (node.rawUri.isNotBlank()) {
+                    // 从 Clash 订阅得到的不支持节点没有保存凭据，链接不可用
+                    if (node.protocol == "vmess" || ShareUri.parse(node.rawUri)?.userInfo?.isNotEmpty() == true) {
+                        ActionRow(str(R.string.show_qr), Icons.Rounded.QrCode) {
+                            qr = node.name to node.rawUri
+                            actionNode = null
+                        }
                         ActionRow(str(R.string.copy_link), Icons.Rounded.ContentCopy) {
                             clipboard.setText(AnnotatedString(node.rawUri))
                             repository.notify(str(R.string.link_copied))
@@ -815,12 +835,14 @@ private fun SubscriptionEditorDialog(
     initial: SubscriptionItem?,
     draft: ImportPayload.Subscription? = null,
     onDismiss: () -> Unit,
-    onConfirm: suspend (String, String, String) -> Result<Unit>
+    onConfirm: suspend (name: String, url: String, userAgent: String, include: String, exclude: String) -> Result<Unit>
 ) {
     val c = LocalConduitColors.current
     var name by remember { mutableStateOf(initial?.name ?: draft?.name ?: "") }
     var url by remember { mutableStateOf(initial?.url ?: draft?.url ?: "") }
     var userAgent by remember { mutableStateOf(initial?.userAgent ?: "") }
+    var include by remember { mutableStateOf(initial?.include ?: "") }
+    var exclude by remember { mutableStateOf(initial?.exclude ?: "") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -829,7 +851,7 @@ private fun SubscriptionEditorDialog(
         onDismissRequest = { if (!loading) onDismiss() },
         title = { Text(if (initial == null) str(R.string.sub_add) else str(R.string.sub_edit), fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -851,6 +873,21 @@ private fun SubscriptionEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = exclude,
+                    onValueChange = { exclude = it },
+                    label = { Text(str(R.string.sub_exclude)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = include,
+                    onValueChange = { include = it },
+                    label = { Text(str(R.string.sub_include)) },
+                    supportingText = { Text(str(R.string.sub_filter_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 error?.let { Text(it, fontSize = 12.sp, color = c.err) }
             }
         },
@@ -865,7 +902,7 @@ private fun SubscriptionEditorDialog(
                     loading = true
                     error = null
                     scope.launch {
-                        onConfirm(name, url, userAgent).onFailure { error = str(R.string.sub_add_failed, it.message) }
+                        onConfirm(name, url, userAgent, include, exclude).onFailure { error = str(R.string.sub_add_failed, it.message) }
                         loading = false
                     }
                 }

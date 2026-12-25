@@ -315,4 +315,14 @@
     <string name="node_missing">節點不存在</string>
     <string name="rule_node_unavailable">規則 %1$s 的指定節點不可用，改走當前節點：%2$s</string>
     <string name="fakeip_disabled">存在按應用代理或攔截的規則，本次連線已停用 FakeIP</string>
+    <string name="show_qr">顯示 QR Code</string>
+    <string name="qr_hint">用另一台裝置的 FlowZX 掃描匯入。QR Code 包含存取憑證，不要傳給不信任的人。</string>
+    <string name="qr_too_long">內容過長，無法產生 QR Code，請改用複製連結。</string>
+    <string name="sub_exclude">排除節點（關鍵字，可選）</string>
+    <string name="sub_include">只保留節點（關鍵字，可選）</string>
+    <string name="sub_filter_hint">依節點名稱比對，多個關鍵字用逗號分隔，如：剩余,到期,官网</string>
+    <string name="sub_filter_empty">過濾後沒有剩餘節點，請檢查關鍵字</string>
+    <string name="insecure_note">此節點要求略過憑證驗證，但核心不支援。如果伺服器使用自簽憑證，將無法連線。</string>
+    <string name="err_hy2_obfs">核心不支援 Hysteria2 混淆方式：%1$s</string>
+    <string name="err_hy2_obfs_password">Hysteria2 混淆密碼缺失或過短（至少 4 位）</string>
 </resources>

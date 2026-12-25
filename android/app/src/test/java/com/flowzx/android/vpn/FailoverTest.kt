@@ -14,7 +14,7 @@ class FailoverTest {
     fun ordersCandidatesAndSkipsUnusable() {
         val list = listOf(
             node("current", 10), node("failed", ServerNode.LATENCY_FAILED), node("untested", null),
-            node("slow", 300), node("fast", 50), node("pinned", 900, pinned = true), node("hy2", 5, protocol = "hysteria2")
+            node("slow", 300), node("fast", 50), node("pinned", 900, pinned = true), node("tuic", 5, protocol = "tuic")
         )
         assertEquals(
             listOf("pinned", "fast", "slow", "untested", "failed"),

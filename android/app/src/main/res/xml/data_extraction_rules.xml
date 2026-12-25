@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 节点密码与订阅链接不上传云端；换机时的设备间直传不受影响 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="flowzx_ui.xml" />
+    </cloud-backup>
+</data-extraction-rules>

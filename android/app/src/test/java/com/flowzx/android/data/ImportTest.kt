@@ -36,6 +36,18 @@ class ImportTest {
     }
 
     @Test
+    fun shareQrRoundTrip() {
+        val sub = ImportPayload.Subscription("我的 & 订阅+1", url)
+        for (text in listOf(ImportPayload.shareLink(sub.name, sub.url), "trojan://p@b.test.com:443#香港")) {
+            val m = QrImage.matrix(text)!!
+            val px = IntArray(m.width * m.height) { if (m[it % m.width, it / m.width]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+            assertEquals(text, QrImage.decode(RGBLuminanceSource(m.width, m.height, px)))
+        }
+        assertEquals(sub, ImportPayload.parse(ImportPayload.shareLink(sub.name, sub.url)))
+        assertNull(QrImage.matrix("x".repeat(4000)))
+    }
+
+    @Test
     fun exportedLogsHideSecrets() {
         val out = LogExport.redact("GET https://u:p@a.test.com/sub?token=SECRET failed, trojan://SECRET@b.com:443#x")
         assertFalse(out, "SECRET" in out || "u:p" in out)

@@ -15,9 +15,11 @@ sealed interface ImportPayload {
             val scheme = text.substringBefore("://", "").lowercase()
             if (scheme in INSTALL_SCHEMES) {
                 val params = text.substringBefore('#').substringAfter('?', "").split('&')
-                    .associate { it.substringBefore('=').lowercase() to ShareUri.decode(it.substringAfter('=', "")) }
-                val name = params["name"]?.replace('+', ' ')?.ifBlank { null } ?: ShareUri.decode(text.substringAfter('#', ""))
-                return params["url"]?.let { subscription(it, name) }
+                    .associate { it.substringBefore('=').lowercase() to it.substringAfter('=', "") }
+                // 先还原表单编码的空格再解码，名称里真正的加号（%2B）才不会丢
+                val name = params["name"]?.let { ShareUri.decode(it.replace('+', ' ')) }?.ifBlank { null }
+                    ?: ShareUri.decode(text.substringAfter('#', ""))
+                return params["url"]?.let { subscription(ShareUri.decode(it), name) }
             }
             if (scheme == "sub") {
                 val body = text.substringAfter("://")
@@ -29,6 +31,10 @@ sealed interface ImportPayload {
             // 从其他应用分享时，网址前后常带有标题文字
             return URL_IN_TEXT.find(text)?.value?.let { subscription(it, "") }
         }
+
+        /** 订阅的分享内容；两端的 FlowZX 与系统相机都能识别。 */
+        fun shareLink(name: String, url: String): String =
+            "flowzx://install-config?url=${ShareUri.encode(url)}&name=${ShareUri.encode(name)}"
 
         private fun subscription(url: String, name: String): Subscription? {
             val clean = url.trim()

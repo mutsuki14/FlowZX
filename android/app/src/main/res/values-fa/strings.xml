@@ -315,4 +315,14 @@
     <string name="node_missing">گره وجود ندارد</string>
     <string name="rule_node_unavailable">گره قاعده %1$s در دسترس نیست، از گره فعلی استفاده می‌شود: %2$s</string>
     <string name="fakeip_disabled">قواعدی بر اساس برنامه وجود دارد، بنابراین FakeIP در این اتصال غیرفعال است</string>
+    <string name="show_qr">نمایش کد QR</string>
+    <string name="qr_hint">با FlowZX در دستگاه دیگر اسکن کنید. این کد شامل اطلاعات دسترسی است؛ فقط به افراد مورد اعتماد بدهید.</string>
+    <string name="qr_too_long">برای کد QR بیش از حد طولانی است. پیوند را رونوشت کنید.</string>
+    <string name="sub_exclude">حذف گره‌ها (کلیدواژه، اختیاری)</string>
+    <string name="sub_include">فقط این گره‌ها (کلیدواژه، اختیاری)</string>
+    <string name="sub_filter_hint">بر اساس نام گره. کلیدواژه‌ها را با ویرگول جدا کنید، مثلاً expire,traffic</string>
+    <string name="sub_filter_empty">پس از پالایش گره‌ای نماند. کلیدواژه‌ها را بررسی کنید</string>
+    <string name="insecure_note">این گره نادیده گرفتن بررسی گواهی را می‌خواهد که هسته پشتیبانی نمی‌کند. اگر کارساز گواهی خودامضا داشته باشد، وصل نمی‌شود.</string>
+    <string name="err_hy2_obfs">هسته از مبهم‌سازی Hysteria2 پشتیبانی نمی‌کند: %1$s</string>
+    <string name="err_hy2_obfs_password">گذرواژه مبهم‌سازی Hysteria2 وجود ندارد یا کوتاه‌تر از ۴ نویسه است</string>
 </resources>

@@ -29,13 +29,16 @@ class ConnectPlanTest {
         "vless://$uuid@192.168.1.2:80#lan",
         "trojan://pw@a.test.com:443?fp=unknown#trojan",
         "ss://aes-256-gcm:pw@a.test.com:1#ss",
-        "ss://2022-blake3-aes-128-gcm:${java.net.URLEncoder.encode(key16, "UTF-8")}@a.test.com:1#ss2022"
+        "ss://2022-blake3-aes-128-gcm:${java.net.URLEncoder.encode(key16, "UTF-8")}@a.test.com:1#ss2022",
+        "hysteria2://user:p%40w@a.test.com:443?sni=s.test.com&insecure=1&pinSHA256=${"AB:".repeat(31)}AB&obfs=salamander&obfs-password=secret&up_mbps=50&down=100#hy2full",
+        "hy2://pw@a.test.com:443,20000-30000/?hop_interval=2s#hy2hop"
     ).map(::node)
 
     @Test
     fun unusableNodesAreRefusedNotSentDirect() {
         val bad = listOf(
-            "hysteria2://p@a.test.com:443#1", "tuic://$uuid:p@a.test.com:443#2",
+            "hysteria2://a.test.com:443#1", "hy2://p@a.test.com:443?obfs=salamander&obfs-password=abc#1b",
+            "hy2://p@a.test.com:443?obfs=gecko&obfs-password=abcd#1c", "tuic://$uuid:p@a.test.com:443#2",
             "vless://$uuid@a.test.com:443?security=tls&type=h2#3",
             "vless://$uuid@a.test.com:443?security=reality&sni=x.com#4",
             "vless://$uuid@a.test.com:443?security=reality&pbk=$pbk&type=ws#5",
@@ -56,13 +59,32 @@ class ConnectPlanTest {
         assertFalse("allowInsecure" in OutboundBuilder.build(good[0], "t").toString())
     }
 
+    @Test
+    fun hysteria2Options() {
+        val (full, hop) = good.takeLast(2)
+        val a = OutboundBuilder.build(full, "t").toString()
+        for (s in listOf(
+            "\"protocol\":\"hysteria\"", "\"auth\":\"user:p@w\"", "\"serverName\":\"s.test.com\"",
+            "\"pinnedPeerCertSha256\":\"${"AB".repeat(32)}\"", "\"brutalUp\":\"50 mbps\"", "\"brutalDown\":\"100 mbps\""
+        )) assertTrue("$s in $a", s in a)
+        assertFalse(OutboundBuilder.ignoresInsecure(full)) // 有指纹，按指纹校验
+        assertTrue(OutboundBuilder.ignoresInsecure(node("hy2://p@a.test.com:1?insecure=1#x")))
+
+        assertEquals(443, hop.port)
+        val b = OutboundBuilder.build(hop, "t").toString()
+        assertTrue(b, "\"interval\":5,\"remotePorts\":\"443,20000-30000\"" in b)
+        val both = OutboundBuilder.build(node("hy2://p@a.test.com:1?obfs=salamander&obfs-password=secret&mport=5-9#x"), "t").toString()
+        assertTrue(both, both.indexOf("salamander") < both.indexOf("udphop"))
+        assertFalse("udphop" in OutboundBuilder.build(node("hy2://p@a.test.com:1?mport=9-5#x"), "t").toString())
+    }
+
     private val geo = GeoCodes(setOf("CN", "OPENAI", "GEOLOCATION-!CN"), setOf("CN", "PRIVATE"))
     private fun rule(type: String, value: String, action: String = "proxy", target: String? = null) =
         RoutingRule(type = type, value = value, action = action, targetServerId = target)
 
     @Test
     fun badRulesAreSkippedWithWarning() {
-        val badNode = node("hysteria2://p@a.test.com:443#hy")
+        val badNode = node("tuic://$uuid:p@a.test.com:443#bad")
         val warnings = ArrayList<String>()
         val rules = listOf(
             rule("ip_cidr", "10.0.0.0/99"), rule("geosite", "nope"), rule("domain_regex", "(?=x)"),
@@ -73,7 +95,7 @@ class ConnectPlanTest {
             good[0], AppSettings(), rules, listOf(badNode), geo,
             uidOf = { if (it == "com.a") 10123 else null }, warn = { warnings += it }
         )
-        for (s in listOf("10.0.0.0/99", "geosite:nope", "(?=x)", "hysteria2")) assertFalse(s, s in cfg)
+        for (s in listOf("10.0.0.0/99", "geosite:nope", "(?=x)", "tuic")) assertFalse(s, s in cfg)
         assertTrue("full:keep.test" in cfg && "full:target.test" in cfg)
         assertTrue("\"process\":[\"10123\"]" in cfg)
         assertFalse("按应用匹配时必须停用 FakeIP", "\"fakedns\"" in cfg)

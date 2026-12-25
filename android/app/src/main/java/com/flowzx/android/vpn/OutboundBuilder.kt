@@ -53,12 +53,17 @@ object OutboundBuilder {
     fun ignoresInsecure(node: ServerNode): Boolean {
         val v = if (node.protocol.lowercase() == "vmess") ProtocolParser.vmessJson(node.rawUri)?.text("allowInsecure")
         else ShareUri.parse(node.rawUri)?.let { it["allowInsecure"].ifBlank { it["insecure"] } }
-        return v == "1" || v.equals("true", ignoreCase = true)
+        if (v != "1" && !v.equals("true", ignoreCase = true)) return false
+        // 带证书指纹时按指纹校验，不需要跳过
+        return node.protocol.lowercase() == "vmess" || ShareUri.parse(node.rawUri)?.let { pin(it["pcs"].ifBlank { it["pinSHA256"] }) } == null
     }
+
+    private fun pin(raw: String): String? =
+        raw.replace(":", "").takeIf { p -> p.isNotEmpty() && p.split(',').all { it.trim().matches(Regex("[0-9a-fA-F]{64}")) } }
 
     fun build(node: ServerNode, tag: String): JsonObject {
         val protocol = node.protocol.lowercase()
-        if (protocol !in setOf("vless", "vmess", "trojan", "shadowsocks")) {
+        if (protocol !in setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2")) {
             fail(str(R.string.err_protocol, node.protocol))
         }
         if (protocol == "vmess") {
@@ -68,6 +73,7 @@ object OutboundBuilder {
         return when (protocol) {
             "vless" -> buildVless(node, uri, tag)
             "trojan" -> buildTrojan(node, uri, tag)
+            "hysteria2" -> buildHysteria2(node, uri, tag)
             else -> buildShadowsocks(node, uri, tag)
         }
     }
@@ -162,6 +168,69 @@ object OutboundBuilder {
         }, null)
     }
 
+    private fun buildHysteria2(node: ServerNode, uri: ShareUri, tag: String): JsonObject {
+        // 4.12 及更早从 Clash 订阅保存的 Hysteria2 节点没有记录密码，需要刷新订阅
+        if (uri.userInfo.isEmpty()) fail(str(R.string.err_link))
+        val obfs = uri["obfs"].lowercase().takeUnless { it == "none" }.orEmpty()
+        val obfsPassword = uri["obfs-password"]
+        if (obfs.isNotEmpty() && obfs != "salamander") fail(str(R.string.err_hy2_obfs, obfs))
+        if (obfs.isNotEmpty() && obfsPassword.toByteArray().size < 4) fail(str(R.string.err_hy2_obfs_password))
+        val ports = hopPorts(uri["mport"])
+        val up = uri["up_mbps"].ifBlank { uri["up"] }.toIntOrNull()?.takeIf { it > 0 }
+        val down = uri["down_mbps"].ifBlank { uri["down"] }.toIntOrNull()?.takeIf { it > 0 }
+
+        val settings = buildJsonObject {
+            put("version", 2)
+            put("address", node.address)
+            put("port", node.port)
+        }
+        val stream = buildJsonObject {
+            put("network", "hysteria")
+            put("security", "tls")
+            put("tlsSettings", buildJsonObject {
+                put("serverName", uri["sni"].ifBlank { uri["peer"] }.ifBlank { node.address })
+                put("alpn", buildJsonArray { add(JsonPrimitive("h3")) })
+                pin(uri["pinSHA256"].ifBlank { uri["pcs"] })?.let { put("pinnedPeerCertSha256", it) }
+            })
+            put("hysteriaSettings", buildJsonObject {
+                put("version", 2)
+                put("auth", uri.userInfo)
+            })
+            if (obfs.isNotEmpty() || ports != null || up != null || down != null) put("finalmask", buildJsonObject {
+                // 顺序不能换：混淆必须在端口跳跃之前，否则连不上
+                put("udp", buildJsonArray {
+                    if (obfs.isNotEmpty()) add(buildJsonObject {
+                        put("type", "salamander")
+                        put("settings", buildJsonObject { put("password", obfsPassword) })
+                    })
+                    if (ports != null) add(buildJsonObject {
+                        put("type", "udphop")
+                        put("settings", buildJsonObject {
+                            put("mode", "intervalRemote")
+                            put("interval", (uri["hop_interval"].takeWhile { it.isDigit() }.toIntOrNull() ?: 30).coerceIn(5, 3600))
+                            put("remotePorts", ports)
+                        })
+                    })
+                })
+                if (up != null || down != null) put("quicParams", buildJsonObject {
+                    if (up != null) put("brutalUp", "$up mbps")
+                    if (down != null) put("brutalDown", "$down mbps")
+                })
+            })
+        }
+        return outbound(tag, "hysteria", settings, stream)
+    }
+
+    /** `443,20000-30000`；写法无效时返回 null，只用主端口。 */
+    private fun hopPorts(raw: String): String? {
+        val parts = raw.replace(':', '-').split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val valid = parts.isNotEmpty() && parts.all { part ->
+            val range = part.split('-').map { it.toIntOrNull() ?: 0 }
+            range.size in 1..2 && range.all { it in 1..65535 } && range.first() <= range.last()
+        }
+        return if (valid) parts.joinToString(",") else null
+    }
+
     /** 新版内核禁止向公网明文发送 VLESS / Trojan，配置里出现即拒绝启动。 */
     private fun requireEncryption(node: ServerNode, label: String) {
         val a = node.address.lowercase().trimEnd('.')
@@ -205,10 +274,7 @@ object OutboundBuilder {
                 put("serverName", serverName)
                 put("fingerprint", fingerprint)
                 strings(alpn)?.let { put("alpn", it) }
-                val pin = pcs.replace(":", "")
-                if (pin.isNotEmpty() && pin.split(',').all { it.trim().matches(Regex("[0-9a-fA-F]{64}")) }) {
-                    put("pinnedPeerCertSha256", pin)
-                }
+                pin(pcs)?.let { put("pinnedPeerCertSha256", it) }
             })
             if (security == "reality") {
                 if (network !in setOf("raw", "xhttp", "grpc")) fail(str(R.string.err_reality_transport, network))

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 object ProtocolParser {
+    private val MULTI_PORT = Regex("""^([^/?#]+://[^/?#]+):(\d+(?:[-,]\d+)+)(/[^?#]*)?(?:\?([^#]*))?""")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun parseSubscriptionPayload(rawBody: String, subscriptionId: String): List<ServerNode> {
@@ -27,7 +28,7 @@ object ProtocolParser {
         when (raw.substringBefore("://", "").lowercase()) {
             "vless" -> standard(raw, "vless", 443, subscriptionId)
             "trojan" -> standard(raw, "trojan", 443, subscriptionId)
-            "hysteria2", "hy2" -> standard(raw, "hysteria2", 443, subscriptionId)
+            "hysteria2", "hy2" -> standard(expandHy2Ports(raw), "hysteria2", 443, subscriptionId)
             "tuic" -> standard(raw, "tuic", 443, subscriptionId)
             "ss" -> standard(expandLegacySs(raw), "shadowsocks", 8388, subscriptionId)
             "vmess" -> vmess(raw, subscriptionId)
@@ -49,6 +50,13 @@ object ProtocolParser {
             security = uri["security"],
             rawUri = raw
         )
+    }
+
+    /** 官方多端口写法 `host:443,20000-30000` → `host:443?mport=443,20000-30000`。 */
+    private fun expandHy2Ports(raw: String): String = MULTI_PORT.replace(raw.trim()) { m ->
+        val (head, ports, path, query) = m.destructured
+        val first = ports.takeWhile { it.isDigit() }
+        "$head:$first$path?mport=$ports" + (if (query.isEmpty()) "" else "&$query")
     }
 
     /** 旧式 `ss://BASE64(method:password@host:port)#name` → SIP002。 */

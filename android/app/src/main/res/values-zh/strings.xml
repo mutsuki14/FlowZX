@@ -315,4 +315,14 @@
     <string name="node_missing">节点不存在</string>
     <string name="rule_node_unavailable">规则 %1$s 的指定节点不可用，改走当前节点：%2$s</string>
     <string name="fakeip_disabled">存在按应用代理或拦截的规则，本次连接已停用 FakeIP</string>
+    <string name="show_qr">显示二维码</string>
+    <string name="qr_hint">用另一台设备的 FlowZX 扫码导入。二维码包含访问凭据，不要发给不信任的人。</string>
+    <string name="qr_too_long">内容过长，无法生成二维码，请改用复制链接。</string>
+    <string name="sub_exclude">排除节点（关键词，可选）</string>
+    <string name="sub_include">只保留节点（关键词，可选）</string>
+    <string name="sub_filter_hint">按节点名称匹配，多个关键词用逗号分隔，如：剩余,到期,官网</string>
+    <string name="sub_filter_empty">过滤后没有剩余节点，请检查关键词</string>
+    <string name="insecure_note">此节点要求跳过证书校验，但内核不支持。如果服务器使用自签证书，将无法连接。</string>
+    <string name="err_hy2_obfs">内核不支持 Hysteria2 混淆方式：%1$s</string>
+    <string name="err_hy2_obfs_password">Hysteria2 混淆密码缺失或过短（至少 4 位）</string>
 </resources>

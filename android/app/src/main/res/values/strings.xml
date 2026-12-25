@@ -316,4 +316,14 @@
     <string name="node_missing">the node does not exist</string>
     <string name="rule_node_unavailable">The node set for rule %1$s is unavailable, using the current node: %2$s</string>
     <string name="fakeip_disabled">Some rules proxy or block by app, so FakeIP is off for this connection</string>
+    <string name="show_qr">Show QR code</string>
+    <string name="qr_hint">Scan with FlowZX on another device to import. The code contains access credentials, so share it only with people you trust.</string>
+    <string name="qr_too_long">This is too long for a QR code. Copy the link instead.</string>
+    <string name="sub_exclude">Exclude nodes (keywords, optional)</string>
+    <string name="sub_include">Keep only nodes (keywords, optional)</string>
+    <string name="sub_filter_hint">Matches node names. Separate keywords with commas, e.g. expire,traffic</string>
+    <string name="sub_filter_empty">No nodes left after filtering. Check the keywords</string>
+    <string name="insecure_note">This node asks to skip certificate checks, which the core does not support. It cannot connect if the server uses a self-signed certificate.</string>
+    <string name="err_hy2_obfs">The core does not support the Hysteria2 obfuscation: %1$s</string>
+    <string name="err_hy2_obfs_password">The Hysteria2 obfuscation password is missing or shorter than 4 characters</string>
 </resources>

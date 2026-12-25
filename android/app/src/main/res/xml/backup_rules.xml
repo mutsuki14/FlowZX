@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下：只备份界面语言，不含节点密码与订阅链接 -->
+<full-backup-content>
+    <include domain="sharedpref" path="flowzx_ui.xml" />
+</full-backup-content>

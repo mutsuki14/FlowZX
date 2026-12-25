@@ -315,4 +315,14 @@
     <string name="node_missing">узел не существует</string>
     <string name="rule_node_unavailable">Узел правила %1$s недоступен, используется текущий: %2$s</string>
     <string name="fakeip_disabled">Есть правила по приложениям, поэтому FakeIP для этого подключения отключён</string>
+    <string name="show_qr">Показать QR-код</string>
+    <string name="qr_hint">Отсканируйте в FlowZX на другом устройстве. Код содержит данные для доступа, показывайте его только тем, кому доверяете.</string>
+    <string name="qr_too_long">Слишком длинно для QR-кода. Скопируйте ссылку.</string>
+    <string name="sub_exclude">Исключить узлы (слова, необязательно)</string>
+    <string name="sub_include">Оставить только узлы (слова, необязательно)</string>
+    <string name="sub_filter_hint">По имени узла. Слова через запятую, например: expire,traffic</string>
+    <string name="sub_filter_empty">После фильтра не осталось узлов. Проверьте слова</string>
+    <string name="insecure_note">Узел требует пропуска проверки сертификата, но ядро это не поддерживает. С самоподписанным сертификатом подключиться не удастся.</string>
+    <string name="err_hy2_obfs">Ядро не поддерживает обфускацию Hysteria2: %1$s</string>
+    <string name="err_hy2_obfs_password">Пароль обфускации Hysteria2 отсутствует или короче 4 символов</string>
 </resources>

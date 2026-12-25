@@ -84,6 +84,16 @@ object ClashParser {
                 server, port, mapOf("plugin" to p.str("plugin")), name
             )
             "vmess" -> vmess(p, stream, security, server, port, name)
+            "hysteria2" -> ShareUri.build(
+                "hysteria2", p.str("password"), server, port,
+                mapOf(
+                    "sni" to stream["sni"], "insecure" to stream["allowInsecure"], "pinSHA256" to stream["pcs"],
+                    "obfs" to p.str("obfs"), "obfs-password" to p.str("obfs-password"),
+                    "mport" to p.str("ports"), "hop_interval" to p.str("hop-interval"),
+                    "up_mbps" to mbps(p.str("up")), "down_mbps" to mbps(p.str("down"))
+                ),
+                name
+            )
             else -> ShareUri.build(protocol, "", server, port, emptyMap(), name)
         }
         return ServerNode(
@@ -97,6 +107,13 @@ object ClashParser {
             security = if (security == "none") "" else security,
             rawUri = raw
         )
+    }
+
+    /** `100`、`100 Mbps`、`1 Gbps` → Mbps；其他单位忽略（按不限速处理）。 */
+    private fun mbps(text: String): String? {
+        val m = Regex("""^(\d+)\s*(mbps|m|gbps|g)?$""", RegexOption.IGNORE_CASE).find(text) ?: return null
+        val n = m.groupValues[1].toLongOrNull() ?: return null
+        return (if (m.groupValues[2].startsWith("g", ignoreCase = true)) n * 1000 else n).toString()
     }
 
     private fun stream(p: Opts): Map<String, String?> {
