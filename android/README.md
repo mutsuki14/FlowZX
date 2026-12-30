@@ -7,6 +7,7 @@ Native **Kotlin + Jetpack Compose** Android client following FlowZX's **Conduit*
 - **Xray core**: VLESS, VMess, Trojan, Shadowsocks and Hysteria2 (salamander obfuscation, port hopping, bandwidth). TUIC and other nodes the bundled core cannot run are listed as unsupported and refuse to connect; they never fall back to a direct connection.
 - **Subscriptions**: Clash YAML and Base64, scheduled updates, and node identity (selection, pins, custom names, rule targets) preserved across refreshes.
 - **Node filter**: keep or exclude subscription nodes by keywords in their names.
+- Edits to the URL, User-Agent or filters are checked before saving. If the download fails or no nodes match, the editor stays open and the previous settings and nodes are preserved.
 - **Transfer**: show a node or subscription as a QR code for another device to scan.
 - **Backup**: Android cloud backup leaves out nodes and subscriptions; direct device-to-device transfer still includes them.
 - **Import**: QR scan, QR from an image, text or image shared from other apps, and `clash://` / `sing-box://` / `sub://` / node links. Nothing is imported without confirmation in the app.

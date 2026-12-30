@@ -7,6 +7,7 @@
     <string name="node_unusable">Cannot use %1$s: %2$s</string>
     <string name="sub_duplicate">This URL is already added as “%1$s”</string>
     <string name="sub_deleted">Subscription was deleted</string>
+    <string name="sub_changed">The subscription changed during the update. Try again.</string>
     <string name="sub_update_failed_log">Subscription update failed, existing nodes kept: %1$s</string>
     <string name="node_deleted">Deleted node %1$s</string>
     <string name="undo">Undo</string>

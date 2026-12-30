@@ -6,6 +6,7 @@
     <string name="node_unusable">%1$s قابل استفاده نیست: %2$s</string>
     <string name="sub_duplicate">این نشانی قبلاً با نام «%1$s» افزوده شده است</string>
     <string name="sub_deleted">اشتراک حذف شده است</string>
+    <string name="sub_changed">اشتراک هنگام به‌روزرسانی تغییر کرد. دوباره تلاش کنید.</string>
     <string name="sub_update_failed_log">به‌روزرسانی اشتراک ناموفق بود، گره‌های قبلی حفظ شدند: %1$s</string>
     <string name="node_deleted">گره %1$s حذف شد</string>
     <string name="undo">واگرد</string>
