@@ -32,6 +32,13 @@ const MESSAGES = {
     fa: 'FlowZ یک برنامهٔ گرافیکی است و به محیط دسکتاپ نیاز دارد؛ هیچ سرور نمایشی (DISPLAY/Wayland) شناسایی نشد. برای دیدن نسخه اجرا کنید: flowz --version',
   },
   // —— 订阅更新（subscription-handlers 抛给渲染端 toast） ——
+  subStale: {
+    'zh-CN': '更新期间订阅或请求设置已变化，请重试',
+    'zh-TW': '更新期間訂閱或請求設定已變更，請重試',
+    'en-US': 'The subscription or request settings changed during the update. Please retry.',
+    ru: 'Во время обновления изменились настройки подписки или запроса. Повторите попытку.',
+    fa: 'اشتراک یا تنظیمات درخواست هنگام به‌روزرسانی تغییر کرد. دوباره تلاش کنید.',
+  },
   subFilterEmpty: {
     'zh-CN': '过滤后没有剩余节点，已保留原有节点，请检查过滤关键词',
     'zh-TW': '過濾後沒有剩餘節點，已保留原有節點，請檢查過濾關鍵字',

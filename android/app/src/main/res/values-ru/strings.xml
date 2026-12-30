@@ -6,6 +6,7 @@
     <string name="node_unusable">Нельзя использовать %1$s: %2$s</string>
     <string name="sub_duplicate">Этот адрес уже добавлен как «%1$s»</string>
     <string name="sub_deleted">Подписка удалена</string>
+    <string name="sub_changed">Подписка изменилась во время обновления. Повторите попытку.</string>
     <string name="sub_update_failed_log">Не удалось обновить подписку, узлы сохранены: %1$s</string>
     <string name="node_deleted">Узел %1$s удалён</string>
     <string name="undo">Отменить</string>

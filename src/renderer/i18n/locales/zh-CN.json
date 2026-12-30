@@ -1857,7 +1857,12 @@
       "parseDetail": "内容不是有效订阅（Clash/sing-box/Xray/Base64 均无法解析）",
       "emptyTitle": "订阅为空",
       "emptyDetail": "拉取成功但没有可用节点",
-      "unknownTitle": "添加失败",
+      "action": "预览节点",
+      "summary": "共 {{total}} 个，保留 {{kept}} 个",
+      "partial": "部分订阅源未能加载，数量仅包含成功获取的节点。",
+      "staleTitle": "订阅已变更",
+      "staleDetail": "请求期间订阅或网络设置有变化，请重新打开订阅后再试。",
+      "unknownTitle": "无法验证订阅",
       "unknownDetail": "无法验证订阅，请稍后重试或联系机场",
       "filteredTitle": "过滤后没有剩余节点",
       "filteredDetail": "所有节点都被过滤掉了，请检查过滤关键词"

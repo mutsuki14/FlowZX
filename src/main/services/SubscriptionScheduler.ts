@@ -17,10 +17,11 @@
 
 import type { ConfigManager } from './ConfigManager';
 import type { LogManager } from './LogManager';
-import { SubscriptionService } from './SubscriptionService';
+import type { SubscriptionService } from './SubscriptionService';
+import { applySubscriptionRefresh, type SubscriptionFetch } from './subscription-refresh';
 import type { UserConfig } from '../../shared/types';
-import { resolveSubscriptionViaProxy } from '../../shared/subscription-proxy';
-import { applySubscriptionPreferredCore } from '../../shared/xray';
+import { sameSubscriptionRequest, subscriptionRequest } from '../../shared/subscription-request';
+import { classifySubscriptionFailure } from '../../shared/subscription-preview';
 import { filterServers } from '../../shared/subscription-filter';
 import { DIRECT_SERVER_ID, isDirectSelection } from '../../shared/direct-selection';
 import { pickViableFallbackExit } from '../../shared/fallback-exit';
@@ -54,7 +55,7 @@ export class SubscriptionScheduler {
     private readonly getProxyRunning: () => boolean,
     private readonly notifyConfigChanged: (config: UserConfig) => void,
     // §2 待应用差集：自动刷新的 auto-apply / F14 强制重启入口（= proxyManager.applyConfigForcingRestart）。
-    // 默认路径（restartOnNodeChange OFF 且选中节点未下架）仍只 saveConfig+通知、不重启（守「不打断连接」）。
+    // 默认路径（restartOnNodeChange OFF 且选中节点未下架）仍只落盘并通知、不重启（守「不打断连接」）。
     private readonly applyConfigForcingRestart: (config: UserConfig) => void
   ) {}
 
@@ -123,22 +124,8 @@ export class SubscriptionScheduler {
 
       const now = Date.now();
       const intervalMs = this.intervalMs(config);
-      let failed = 0;
-
-      // 阶段 1：仅做网络拉取（不触碰 config），收集到期订阅的抓取结果
-      const fetched: Array<{
-        subId: string;
-        name: string;
-        servers: typeof config.servers;
-        userInfo: (typeof subs)[number]['userInfo'];
-        partial?: boolean;
-        failedProviders?: string[];
-        // §16.3.4：条件 GET 结果——notModified 时跳过 reconcile（仅刷元数据）；validators 回写供下次条件 GET。
-        etag?: string;
-        lastModified?: string;
-        hasProviders?: boolean;
-        notModified?: boolean;
-      }> = [];
+      // 网络请求不占用配置写队列，成功和失败都等核对最新订阅后再处理。
+      const fetched: Array<{ subId: string } & (SubscriptionFetch | { error: string })> = [];
       for (const sub of subs) {
         if (!sub.autoUpdate) continue;
 
@@ -154,11 +141,8 @@ export class SubscriptionScheduler {
 
         // per-sub 经代理且代理未起：跳过该订阅，挂起待代理就绪后补更（直连订阅不受影响）。
         // getProxyRunning 现取（非循环前快照）：代理在本轮拉取直连订阅期间就绪时，后续经代理订阅同轮即拉、不必等下个周期 tick。
-        const subViaProxy = resolveSubscriptionViaProxy(
-          config.subscriptionProxyPolicy,
-          sub.updateViaProxy
-        );
-        if (subViaProxy && !this.getProxyRunning()) {
+        const { viaProxy, userAgent } = subscriptionRequest(config, sub);
+        if (viaProxy && !this.getProxyRunning()) {
           this.pendingProxyCatchup = true;
           this.logManager.addLog(
             'info',
@@ -176,161 +160,113 @@ export class SubscriptionScheduler {
           const result = await this.subscriptionService.fetchSubscription(
             sub.url,
             sub.id,
-            subViaProxy,
-            sub.userAgent ?? config.subscriptionUserAgent,
+            viaProxy,
+            userAgent,
             conditional
           );
-          fetched.push({
-            subId: sub.id,
-            name: sub.name,
-            servers: result.servers,
-            userInfo: result.userInfo,
-            partial: result.partial,
-            failedProviders: result.failedProviders,
-            etag: result.etag,
-            lastModified: result.lastModified,
-            hasProviders: result.hasProviders,
-            notModified: result.notModified,
-          });
-          this.backoff.recordSuccess(sub.id);
-        } catch (e: any) {
-          failed++;
-          const { failures, delayMs } = this.backoff.recordFailure(sub.id, now);
-          this.logManager.addLog(
-            'warn',
-            `[${reason}] 订阅 [${sub.name}] 更新失败(第 ${failures} 次)，${Math.round(delayMs / 60_000)} 分钟后重试: ${e?.message ?? e}`,
-            'SubScheduler'
-          );
+          const servers = filterServers(result.servers, sub);
+          if (!result.notModified && result.servers.length > 0 && servers.length === 0) {
+            fetched.push({
+              subId: sub.id,
+              error: '过滤后没有剩余节点，已保留现有节点，请检查过滤关键词',
+            });
+          } else {
+            fetched.push({ subId: sub.id, ...result, servers });
+          }
+        } catch (e) {
+          // 原始异常可能含订阅凭据，只记录分类和状态码。
+          const { errorKind, httpStatus } = classifySubscriptionFailure(e);
+          fetched.push({ subId: sub.id, error: httpStatus ? `HTTP ${httpStatus}` : errorKind });
         }
       }
 
       if (fetched.length === 0) return;
 
-      // 阶段 2：重载最新 config，逐订阅对账并合并，单次落盘。
-      // 关键：reconcile 针对「重载后的最新 servers」做，且只替换该订阅自己的节点 —— 期间渲染端对
-      // 自建节点/其它订阅/其它设置的写入不会被本次后台更新覆盖（缩小读改写丢更新窗口）。
-      const fresh = await this.configManager.loadConfig();
-      const nowIso = new Date().toISOString();
-      let updated = 0;
-      // F-A：仅「真实节点增/删/改」置位——304 / 内容等价的 200 不置。ON 开关据此只在真变更时 auto-apply，
-      //   不在无变化的周期刷新空转重启（否则 ON 用户每个订阅更新间隔无谓断流一次）。
+      // 在同一事务内核对请求、合并节点并落盘，防止在途响应覆盖用户的编辑或手动刷新。
+      const updated: string[] = [];
+      let failed = 0;
+      let referencedAffected = false;
+      let selectedDelisted = false;
       let nodesChanged = false;
-      // §2 矩阵 line 88「改/删被引用节点恒立即重启」（扩 F14）：被引用节点=选中/规则目标/detour链/
-      //   endpoint（referencedServerIds 单一真值，与 canSkip 同口径）。循环前后各取一次引用集（refOld/refNext），
-      //   任一被引用节点被本轮刷新增/删/改 → 运行核路由陈旧 → 恒重启对齐（不受开关，同手动路径 canSkip）。判据：
-      //   删=不在最终 servers；增=新 id（不在 oldIds）；改=updatedAt===nowIso（reconcile 对内容变节点写本轮时间戳）。
-      const refOld = referencedServerIds(fresh); // 循环前 fresh=旧 config
-      const oldIds = new Set(fresh.servers.map((s) => s.id));
-      // F14 逃死节点：仅当被下架的是「选中」节点才 reselect 存活出口（规则目标等被引用节点下架无需 reselect，
-      //   重启后 generate 阶段处理悬空目标）。
-      const selId =
-        fresh.selectedServerId && !isDirectSelection(fresh.selectedServerId)
-          ? fresh.selectedServerId
-          : null;
-      for (const f of fetched) {
-        const sub = fresh.subscriptions?.find((x) => x.id === f.subId);
-        if (!sub) continue; // 订阅在此期间被删除 → 跳过
-        // §16.3.4：304 无变化 → 仅刷元数据（lastUpdated + validators），不 reconcile（零节点扰动、绝不误删）。
-        if (f.notModified) {
-          sub.lastUpdated = nowIso;
-          if (f.etag) sub.etag = f.etag;
-          if (f.lastModified) sub.lastModified = f.lastModified;
-          updated++;
-          continue;
+      const saved = await this.configManager.updateConfig((fresh) => {
+        if (!fresh.autoUpdateSubscriptionOnStart) return null;
+        const nowIso = new Date().toISOString();
+        // F-A：仅「真实节点增/删/改」置位——304 / 内容等价的 200 不置。ON 开关据此只在真变更时 auto-apply，
+        //   不在无变化的周期刷新空转重启（否则 ON 用户每个订阅更新间隔无谓断流一次）。
+        // §2 矩阵 line 88「改/删被引用节点恒立即重启」（扩 F14）：被引用节点=选中/规则目标/detour链/
+        //   endpoint（referencedServerIds 单一真值，与 canSkip 同口径）。循环前后各取一次引用集（refOld/refNext），
+        //   任一被引用节点被本轮刷新增/删/改 → 运行核路由陈旧 → 恒重启对齐（不受开关，同手动路径 canSkip）。判据：
+        //   删=不在最终 servers；增=新 id（不在 oldIds）；改=updatedAt===nowIso（reconcile 对内容变节点写本轮时间戳）。
+        const refOld = referencedServerIds(fresh); // 循环前 fresh=旧 config
+        const oldIds = new Set(fresh.servers.map((s) => s.id));
+        // F14 逃死节点：仅当被下架的是「选中」节点才 reselect 存活出口（规则目标等被引用节点下架无需 reselect，
+        //   重启后 generate 阶段处理悬空目标）。
+        const selId =
+          fresh.selectedServerId && !isDirectSelection(fresh.selectedServerId)
+            ? fresh.selectedServerId
+            : null;
+        for (const f of fetched) {
+          const sub = fresh.subscriptions?.find((x) => x.id === f.subId);
+          if (!sub?.autoUpdate || !sameSubscriptionRequest(config, fresh, f.subId)) continue;
+          if ('error' in f) {
+            failed++;
+            const { failures, delayMs } = this.backoff.recordFailure(sub.id, Date.now());
+            this.logManager.addLog(
+              'warn',
+              `[${reason}] 订阅 [${sub.name}] 更新失败(第 ${failures} 次)，${Math.round(delayMs / 60_000)} 分钟后重试: ${f.error}`,
+              'SubScheduler'
+            );
+            continue;
+          }
+          const diff = applySubscriptionRefresh(fresh, sub, f, {
+            now: nowIso,
+            deferSelection: true,
+          });
+          updated.push(sub.id);
+          if (!diff.unchanged) nodesChanged = true;
         }
-        const oldServers = fresh.servers.filter((s) => s.subscriptionId === f.subId);
-        const filtered = filterServers(f.servers, sub);
-        // 全部被过滤掉多半是关键词写错：保留现有节点，不清空订阅
-        if (f.servers.length > 0 && filtered.length === 0) {
-          failed++;
-          this.logManager.addLog(
-            'warn',
-            `[${reason}] 订阅 [${sub.name}] 过滤后没有剩余节点，已保留现有节点，请检查过滤关键词`,
-            'SubScheduler'
-          );
-          continue;
-        }
-        const fetchedWithCore = applySubscriptionPreferredCore(filtered, sub.preferredCore);
-        const {
-          servers: kept,
-          deletedIds,
-          contentChanged,
-        } = SubscriptionService.reconcileServers(oldServers, fetchedWithCore, nowIso);
-        // L-5：200 但内容等价（contentChanged=false，非 partial）→ 仅刷元数据 + validators，不替换 servers（避免顺序 churn）。
-        if (!contentChanged && !f.partial) {
-          sub.lastUpdated = nowIso;
-          if (f.userInfo) sub.userInfo = f.userInfo;
-          sub.etag = f.etag;
-          sub.lastModified = f.lastModified;
-          sub.hasProviders = f.hasProviders;
-          updated++;
-          continue;
-        }
-        // partial（Clash provider 部分失败）→ merge-only：M1 provider 级精确——只保留失败 provider 名下的
-        // 下架节点，成功 provider 的真下架正常删除。
-        let finalKept = kept;
-        if (f.partial && deletedIds.size > 0) {
-          const leftover = SubscriptionService.leftoverToKeep(
-            oldServers,
-            deletedIds,
-            f.failedProviders
-          );
-          finalKept = filterServers([...kept, ...leftover], sub);
-        }
-        const others = fresh.servers.filter((s) => s.subscriptionId !== f.subId);
-        fresh.servers = [...others, ...finalKept];
-        sub.lastUpdated = nowIso;
-        if (f.userInfo) sub.userInfo = f.userInfo;
-        // §16.3.4：回写验证器 + hasProviders（下次条件 GET / provider 豁免）。自动路径**不 force-restart**（§16.3.4b③ 不变量）。
-        // L-3：200 路径无条件写 etag/lastModified（含清除），服务端撤 validator 后不残留旧值致伪 304。
-        sub.etag = f.etag;
-        sub.lastModified = f.lastModified;
-        sub.hasProviders = f.hasProviders;
-        nodesChanged = true; // 走到 merge 路径 = contentChanged 或 partial → 真实节点变更
-        updated++;
-      }
 
-      if (updated > 0) {
-        const liveIds = new Set(fresh.servers.map((s) => s.id));
+        if (updated.length === 0) return null;
+        if (!nodesChanged) return fresh;
+        const liveById = new Map(fresh.servers.map((s) => [s.id, s]));
         // §2 矩阵 line 88：任一被引用节点（refOld∪refNext，覆盖被删节点的旧引用 + 新增/改后的新引用）被本轮刷新
         //   增/删/改 → 运行核路由陈旧 → 恒重启对齐（同手动路径 canSkip 口径，不受开关）。
         const refNext = referencedServerIds(fresh); // 循环后 fresh=新 config（selectedServerId 仍=原 selId，reselect 在下方）
-        let referencedAffected = false;
         for (const id of new Set([...refOld, ...refNext])) {
-          const node = fresh.servers.find((s) => s.id === id);
-          if (!node || !oldIds.has(id) || node.updatedAt === nowIso) {
-            referencedAffected = true; // 删（!node）/ 增（新 id）/ 改（本轮时间戳）
+          const node = liveById.get(id);
+          // 刷新前就已悬空的规则引用并非本轮删除，不能因此触发重启。
+          if (oldIds.has(id) !== !!node || node?.updatedAt === nowIso) {
+            referencedAffected = true;
             break;
           }
         }
         // F14：被下架的若是「选中」节点 → reselect 存活出口逃死节点（pickFallbackExit：无 latency 取首个候选，空则 direct）。
-        const selectedDelisted = !!selId && !liveIds.has(selId);
+        selectedDelisted = !!selId && oldIds.has(selId) && !liveById.has(selId);
         if (selectedDelisted) {
           // 候选须过可用性谓词（排 subnet-only 组网节点，防静默直连，#291）；空则 DIRECT 哨兵。
-          fresh.selectedServerId =
-            pickViableFallbackExit(fresh.servers.filter((s) => liveIds.has(s.id))) ??
-            DIRECT_SERVER_ID;
+          fresh.selectedServerId = pickViableFallbackExit(fresh.servers) ?? DIRECT_SERVER_ID;
         }
-        // 落盘 + 通知 UI（渲染端/托盘刷新 + 差集重算）。
-        await this.configManager.saveConfig(fresh);
-        this.notifyConfigChanged(fresh);
-        // 变更源分流（§2 矩阵）：①被引用节点被增/删/改 = 正确性恒重启（不受开关）；②restartOnNodeChange ON 且**真有
-        //   节点变更**（nodesChanged，非 304/内容等价空转）= auto-apply 全量入核。默认（OFF 且被引用节点未受影响）只落盘、
-        //   新增未引用节点进「待应用」差集守「不打断连接」。applyConfigForcingRestart 内部 guard 代理未运行/换核窗口 + 单飞去抖。
-        if (referencedAffected || (fresh.restartOnNodeChange === true && nodesChanged)) {
-          this.applyConfigForcingRestart(fresh);
-        }
-        this.logManager.addLog(
-          'info',
-          `[${reason}] 订阅自动更新完成：成功 ${updated}，失败 ${failed}` +
-            (selectedDelisted
-              ? '（选中节点已下架，重选出口并重启）'
-              : referencedAffected
-                ? '（被引用节点变更，重启对齐）'
-                : ''),
-          'SubScheduler'
-        );
+        return fresh;
+      });
+      if (!saved) return;
+      for (const id of updated) this.backoff.recordSuccess(id);
+      this.notifyConfigChanged(saved);
+      // 变更源分流（§2 矩阵）：①被引用节点被增/删/改 = 正确性恒重启（不受开关）；②restartOnNodeChange ON 且**真有
+      //   节点变更**（nodesChanged，非 304/内容等价空转）= auto-apply 全量入核。默认（OFF 且被引用节点未受影响）只落盘、
+      //   新增未引用节点进「待应用」差集守「不打断连接」。applyConfigForcingRestart 内部 guard 代理未运行/换核窗口 + 单飞去抖。
+      if (referencedAffected || (saved.restartOnNodeChange === true && nodesChanged)) {
+        this.applyConfigForcingRestart(saved);
       }
+      this.logManager.addLog(
+        'info',
+        `[${reason}] 订阅自动更新完成：成功 ${updated.length}，失败 ${failed}` +
+          (selectedDelisted
+            ? '（选中节点已下架，重选出口并重启）'
+            : referencedAffected
+              ? '（被引用节点变更，重启对齐）'
+              : ''),
+        'SubScheduler'
+      );
     } finally {
       this.isRunning = false;
     }

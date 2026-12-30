@@ -71,6 +71,7 @@ class FlowzxRepository(private val context: Context) {
 
     private val _subscriptions = MutableStateFlow<List<SubscriptionItem>>(emptyList())
     val subscriptions: StateFlow<List<SubscriptionItem>> = _subscriptions.asStateFlow()
+    private val subscriptionUpdates = SubscriptionUpdates(_subscriptions, _servers, ::fetchSubscriptionNodes)
 
     private val _selectedServerId = MutableStateFlow<String?>(null)
     val selectedServerId: StateFlow<String?> = _selectedServerId.asStateFlow()
@@ -242,60 +243,38 @@ class FlowzxRepository(private val context: Context) {
         _logs.value = emptyList()
     }
 
-    suspend fun addSubscription(
+    suspend fun saveSubscription(
+        original: SubscriptionItem?,
         name: String,
         url: String,
         userAgent: String,
-        include: String = "",
-        exclude: String = ""
+        include: String,
+        exclude: String
     ): Result<Int> = withContext(Dispatchers.IO) {
+        awaitLoaded()
         runCatching {
-            _subscriptions.value.find { it.url == url.trim() }?.let { error(str(R.string.sub_duplicate, it.name)) }
-            val sub = SubscriptionItem(
+            val draft = (original ?: SubscriptionItem(name = name, url = url)).copy(
                 name = name.trim(),
                 url = url.trim(),
                 userAgent = userAgent.trim(),
                 include = include.trim(),
                 exclude = exclude.trim()
             )
-            val (nodes, userInfo) = fetchSubscriptionNodes(sub)
-            val savedSub = sub.copy(
-                nodeCount = nodes.size,
-                lastUpdated = System.currentTimeMillis(),
-                userInfo = userInfo
-            )
-            _subscriptions.update { it + savedSub }
-            _servers.update { it + nodes }
+            val count = subscriptionUpdates.save(original, draft)
             ensureSelection()
-            appendLog(
-                "INFO",
-                "Subscription '${savedSub.name}' added: ${nodes.size} nodes"
-            )
+            appendLog("INFO", "Saved subscription '${draft.name}': $count nodes")
             persist()
-            nodes.size
+            count
         }
     }
 
     suspend fun refreshSubscription(subId: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val sub = _subscriptions.value.find { it.id == subId } ?: error("Subscription not found")
-            val (nodes, userInfo) = fetchSubscriptionNodes(sub)
-            if (_subscriptions.value.none { it.id == subId }) error(str(R.string.sub_deleted))
-            _servers.update { current ->
-                val (old, others) = current.partition { it.subscriptionId == subId }
-                others + NodeReconciler.reconcile(old, nodes)
-            }
-            _subscriptions.value = _subscriptions.value.map {
-                if (it.id == subId) it.copy(
-                    nodeCount = nodes.size,
-                    lastUpdated = System.currentTimeMillis(),
-                    userInfo = userInfo ?: it.userInfo
-                ) else it
-            }
+            val count = subscriptionUpdates.refresh(subId)
             ensureSelection()
-            appendLog("INFO", "Refreshed '${sub.name}': ${nodes.size} nodes")
+            appendLog("INFO", "Refreshed subscription $subId: $count nodes")
             persist()
-            nodes.size
+            count
         }.onFailure { appendLog("WARN", str(R.string.sub_update_failed_log, it.message)) }
     }
 
@@ -303,33 +282,8 @@ class FlowzxRepository(private val context: Context) {
     suspend fun refreshAllSubscriptions(): List<String> =
         _subscriptions.value.filter { refreshSubscription(it.id).isFailure }.map { it.name }
 
-    /** 返回是否需要重新拉取（地址或过滤条件变了）。 */
-    fun updateSubscription(
-        subId: String,
-        name: String,
-        url: String,
-        userAgent: String,
-        include: String,
-        exclude: String
-    ): Boolean {
-        val old = _subscriptions.value.find { it.id == subId } ?: return false
-        _subscriptions.value = _subscriptions.value.map {
-            if (it.id == subId) it.copy(
-                name = name.trim(),
-                url = url.trim(),
-                userAgent = userAgent.trim(),
-                include = include.trim(),
-                exclude = exclude.trim()
-            ) else it
-        }
-        appendLog("INFO", "Updated subscription '$name'")
-        persist()
-        return old.url != url.trim() || old.include != include.trim() || old.exclude != exclude.trim()
-    }
-
     fun deleteSubscription(subId: String) {
-        _subscriptions.value = _subscriptions.value.filterNot { it.id == subId }
-        _servers.value = _servers.value.filterNot { it.subscriptionId == subId }
+        subscriptionUpdates.delete(subId)
         ensureSelection()
         appendLog("INFO", "Deleted subscription $subId")
         persist()
@@ -558,7 +512,7 @@ class FlowzxRepository(private val context: Context) {
         val connected = _connectionState.value == ConnectionState.CONNECTED
         // 本应用自身不进 VPN，经代理时走本地混合端口
         val viaVpn = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", settings.mixedPort))
-        val (all, userInfo) = when (settings.subProxyPolicy) {
+        return when (settings.subProxyPolicy) {
             SubProxyPolicy.DIRECT -> download(sub, Proxy.NO_PROXY)
             SubProxyPolicy.PROXY ->
                 if (connected) download(sub, viaVpn) else error(str(R.string.sub_needs_vpn))
@@ -569,9 +523,6 @@ class FlowzxRepository(private val context: Context) {
                 download(sub, viaVpn)
             }
         }
-        val nodes = NodeFilter.apply(all, sub.include, sub.exclude) { it.name }
-        if (nodes.isEmpty()) error(str(R.string.sub_filter_empty))
-        return nodes to userInfo
     }
 
     private fun download(sub: SubscriptionItem, proxy: Proxy): Pair<List<ServerNode>, SubscriptionUserInfo?> {

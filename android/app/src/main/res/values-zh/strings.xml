@@ -6,6 +6,7 @@
     <string name="node_unusable">无法使用 %1$s：%2$s</string>
     <string name="sub_duplicate">该地址已添加为「%1$s」</string>
     <string name="sub_deleted">订阅已删除</string>
+    <string name="sub_changed">更新期间订阅已变更，请重试</string>
     <string name="sub_update_failed_log">订阅更新失败，已保留原有节点：%1$s</string>
     <string name="node_deleted">已删除节点 %1$s</string>
     <string name="undo">撤销</string>

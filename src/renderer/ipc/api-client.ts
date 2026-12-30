@@ -29,7 +29,11 @@ import type {
   UnlockProgress,
   UnlockInvalidatedPayload,
 } from '../../shared/unlock-detection';
-import type { SubscriptionPreviewResult } from '../../shared/subscription-preview';
+import type {
+  SubscriptionPreviewResult,
+  SubscriptionSaveRequest,
+  SubscriptionSaveResult,
+} from '../../shared/subscription-preview';
 import type { NodeFilter } from '../../shared/subscription-filter';
 import type { WarpWireGuardDraft } from '../../shared/warp';
 import type { BackupCategory } from '../../shared/backup-categories';
@@ -856,8 +860,8 @@ export const subscriptionApi = {
     return ipcClient.invoke(IPC_CHANNELS.SUBSCRIPTION_ADD, { subscription });
   },
 
-  async update(subscription: SubscriptionConfig): Promise<void> {
-    return ipcClient.invoke(IPC_CHANNELS.SUBSCRIPTION_UPDATE, { subscription });
+  async save(request: SubscriptionSaveRequest): Promise<SubscriptionSaveResult> {
+    return ipcClient.invoke(IPC_CHANNELS.SUBSCRIPTION_SAVE, request);
   },
 
   async delete(subscriptionId: string): Promise<void> {
@@ -877,7 +881,7 @@ export const subscriptionApi = {
   },
 
   /**
-   * 订阅预检（add 前先行，不写 config）：拉取+解析返回节点数或分类错误（errorKind），成功才建记录（无先加后删闪现）。
+   * 按当前表单预览节点数量，不写配置。
    */
   async preview(
     url: string,

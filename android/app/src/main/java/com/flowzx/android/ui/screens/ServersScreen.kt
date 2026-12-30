@@ -517,7 +517,7 @@ fun ServersScreen(repository: FlowzxRepository) {
                 draft = subDraft,
                 onDismiss = { showAddSubDialog = false; subDraft = null },
                 onConfirm = { name, url, ua, include, exclude ->
-                    repository.addSubscription(name, url, ua, include, exclude).map { count ->
+                    repository.saveSubscription(null, name, url, ua, include, exclude).map { count ->
                         showAddSubDialog = false
                         subDraft = null
                         repository.notify(str(R.string.sub_added, name, count))
@@ -533,13 +533,11 @@ fun ServersScreen(repository: FlowzxRepository) {
             initial = sub,
             onDismiss = { editingSub = null },
             onConfirm = { name, url, ua, include, exclude ->
-                if (repository.updateSubscription(sub.id, name, url, ua, include, exclude)) {
-                    subError = repository.refreshSubscription(sub.id).exceptionOrNull()
-                        ?.let { str(R.string.sub_update_failed, name, it.message) }
-                    if (subError == null) repository.notify(str(R.string.sub_updated, name))
+                repository.saveSubscription(sub, name, url, ua, include, exclude).map {
+                    editingSub = null
+                    subError = null
+                    repository.notify(str(R.string.sub_updated, name))
                 }
-                editingSub = null
-                Result.success(Unit)
             }
         )
     }
@@ -849,13 +847,19 @@ private fun SubscriptionEditorDialog(
 
     AlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
-        title = { Text(if (initial == null) str(R.string.sub_add) else str(R.string.sub_edit), fontWeight = FontWeight.Bold) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (initial == null) str(R.string.sub_add) else str(R.string.sub_edit), fontWeight = FontWeight.Bold)
+                error?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = c.err) }
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(str(R.string.sub_name)) },
+                    enabled = !loading,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -863,6 +867,7 @@ private fun SubscriptionEditorDialog(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text(str(R.string.sub_url)) },
+                    enabled = !loading,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -870,6 +875,7 @@ private fun SubscriptionEditorDialog(
                     value = userAgent,
                     onValueChange = { userAgent = it },
                     label = { Text(str(R.string.sub_ua)) },
+                    enabled = !loading,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -877,6 +883,7 @@ private fun SubscriptionEditorDialog(
                     value = exclude,
                     onValueChange = { exclude = it },
                     label = { Text(str(R.string.sub_exclude)) },
+                    enabled = !loading,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -885,10 +892,10 @@ private fun SubscriptionEditorDialog(
                     onValueChange = { include = it },
                     label = { Text(str(R.string.sub_include)) },
                     supportingText = { Text(str(R.string.sub_filter_hint)) },
+                    enabled = !loading,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                error?.let { Text(it, fontSize = 12.sp, color = c.err) }
             }
         },
         confirmButton = {
@@ -902,7 +909,10 @@ private fun SubscriptionEditorDialog(
                     loading = true
                     error = null
                     scope.launch {
-                        onConfirm(name, url, userAgent, include, exclude).onFailure { error = str(R.string.sub_add_failed, it.message) }
+                        onConfirm(name, url, userAgent, include, exclude).onFailure {
+                            error = if (initial == null) str(R.string.sub_add_failed, it.message)
+                            else str(R.string.sub_update_failed, name, it.message)
+                        }
                         loading = false
                     }
                 }

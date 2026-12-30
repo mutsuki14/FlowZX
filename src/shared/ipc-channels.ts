@@ -49,10 +49,10 @@ export const IPC_CHANNELS = {
 
   // 订阅管理
   SUBSCRIPTION_ADD: 'subscription:add',
-  SUBSCRIPTION_UPDATE: 'subscription:update',
+  SUBSCRIPTION_SAVE: 'subscription:save', // 对话框新增/编辑，拉取成功后与节点一起落盘
   SUBSCRIPTION_DELETE: 'subscription:delete',
   SUBSCRIPTION_UPDATE_SERVERS: 'subscription:updateServers',
-  SUBSCRIPTION_PREVIEW: 'subscription:preview', // 新增订阅前预检：拉取+解析 URL 但不写 config，返回节点数或分类错误
+  SUBSCRIPTION_PREVIEW: 'subscription:preview', // 手动预览订阅：拉取+解析 URL 但不写 config，返回节点数或分类错误
 
   // 路由规则管理
   RULES_GET_ALL: 'rules:getAll',

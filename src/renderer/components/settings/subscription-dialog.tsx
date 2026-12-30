@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,15 +19,18 @@ import {
   Activity,
   AlertTriangle,
   ChevronDown,
+  ListFilter,
 } from 'lucide-react';
 import type { SubscriptionConfig, SubscriptionPreferredCore } from '@/bridge/types';
 import {
   SUBSCRIPTION_ERROR_I18N_KEY,
-  type SubscriptionErrorKind,
+  type SubscriptionDraft,
+  type SubscriptionPreviewResult,
+  type SubscriptionSaveResult,
 } from '@shared/subscription-preview';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '@/lib/format';
-import { getVersionInfo } from '@/bridge/api-wrapper';
+import { getVersionInfo, previewSubscription } from '@/bridge/api-wrapper';
 import { InfoTooltip } from './shared/info-tooltip';
 
 interface SubscriptionDialogProps {
@@ -36,11 +39,8 @@ interface SubscriptionDialogProps {
   subscription?: SubscriptionConfig;
   /** 新增时的预填内容（一键导入链接 / 二维码）。 */
   draft?: { name: string; url: string };
-  // 返回 ok 让对话框区分成功/失败：失败(ok:false)不关窗、留住用户输入。兼容 void（旧契约按成功关窗）。
-  // add 预检失败携 errorKind/httpStatus → 对话框按分类展示错误文案（sub.preview.*）。
-  onSave: (
-    subscription: Omit<SubscriptionConfig, 'id' | 'createdAt'>
-  ) => Promise<{ ok: boolean; errorKind?: SubscriptionErrorKind; httpStatus?: number } | void>;
+  onSave: (subscription: SubscriptionDraft) => Promise<SubscriptionSaveResult>;
+  subscriptionUserAgent?: string;
   // 全局订阅代理策略：'follow' 时本 per-sub 开关可设；'proxy'/'direct' 时被全局覆盖、置灰。
   subscriptionProxyPolicy?: 'follow' | 'proxy' | 'direct';
 }
@@ -52,6 +52,7 @@ export function SubscriptionDialog({
   draft,
   onSave,
   subscriptionProxyPolicy = 'follow',
+  subscriptionUserAgent,
 }: SubscriptionDialogProps) {
   const { t } = useTranslation();
   const [name, setName] = useState('');
@@ -64,6 +65,43 @@ export function SubscriptionDialog({
   const [exclude, setExclude] = useState('');
   const [appVersion, setAppVersion] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [preview, setPreview] = useState<SubscriptionPreviewResult>();
+  const [previewing, setPreviewing] = useState(false);
+  const previewId = useRef(0);
+
+  // 切换对话框或修改请求条件后，即使旧请求晚到也不能显示其结果。
+  useEffect(() => {
+    previewId.current++;
+    setPreview(undefined);
+    setPreviewing(false);
+  }, [
+    open,
+    subscription,
+    draft,
+    url,
+    userAgent,
+    include,
+    exclude,
+    updateViaProxy,
+    subscriptionProxyPolicy,
+    subscriptionUserAgent,
+  ]);
+
+  const handlePreview = async () => {
+    const id = ++previewId.current;
+    setPreviewing(true);
+    setPreview(undefined);
+    const result = await previewSubscription(url.trim(), {
+      viaProxy: updateViaProxy,
+      userAgent: userAgent.trim() || undefined,
+      include: include.trim(),
+      exclude: exclude.trim(),
+    });
+    if (previewId.current !== id) return;
+    setPreview(result);
+    setPreviewing(false);
+  };
+  const previewError = preview?.errorKind && SUBSCRIPTION_ERROR_I18N_KEY[preview.errorKind];
   // 字段级校验错误内联展示（§6：可归位到字段的错误不走 toast 通知流，就地红框+红字）。
   const [nameError, setNameError] = useState('');
   const [urlError, setUrlError] = useState('');
@@ -80,7 +118,8 @@ export function SubscriptionDialog({
       });
   }, [open, appVersion]);
 
-  const defaultUserAgent = appVersion ? `FlowZ/${appVersion}` : 'FlowZ/<版本>';
+  const defaultUserAgent =
+    subscriptionUserAgent?.trim() || (appVersion ? `FlowZ/${appVersion}` : 'FlowZ/<version>');
 
   useEffect(() => {
     if (open) {
@@ -122,6 +161,7 @@ export function SubscriptionDialog({
 
     try {
       setIsSaving(true);
+      setPreview(undefined);
       const trimmedUa = userAgent.trim();
       const result = await onSave({
         name: name.trim(),
@@ -136,12 +176,9 @@ export function SubscriptionDialog({
         ...(include.trim() ? { include: include.trim() } : {}),
         ...(exclude.trim() ? { exclude: exclude.trim() } : {}),
       });
-      // 仅保存成功才关窗；失败(ok:false)保留对话框与已填内容，免用户重填。onSave 返回 void（旧契约）时按成功关窗。
-      if (!result || result.ok) {
+      if (result.ok) {
         onOpenChange(false);
       } else if (result.errorKind) {
-        // add 预检失败：按分类取 title/detail key 展示（detail 传 status 供 http 文案插值）。edit 路径 result 无
-        // errorKind（api-wrapper 已 toast）→ 不重复提示。缺 i18n key 时 t() 回退原样，不影响流程。
         const { title, detail } = SUBSCRIPTION_ERROR_I18N_KEY[result.errorKind];
         toast.error(t(title), { description: t(detail, { status: result.httpStatus }) });
       }
@@ -165,7 +202,12 @@ export function SubscriptionDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!isSaving) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -174,7 +216,7 @@ export function SubscriptionDialog({
           </DialogTitle>
           <DialogDescription>{isEditing ? t('sub.editDesc') : t('sub.addDesc')}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 py-4">
+        <fieldset disabled={isSaving} className="grid min-w-0 gap-4 py-4">
           <div className="space-y-2">
             <Label htmlFor="sub-name">{t('sub.nameLabel')}</Label>
             <Input
@@ -279,6 +321,36 @@ export function SubscriptionDialog({
               onChange={(e) => setInclude(e.target.value)}
             />
             <div className="text-[0.8rem] text-muted-foreground">{t('sub.filterDesc')}</div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handlePreview}
+                disabled={previewing || !url.trim()}
+                aria-busy={previewing}
+              >
+                {previewing ? (
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <ListFilter className="me-2 h-4 w-4" />
+                )}
+                {t('sub.preview.action')}
+              </Button>
+              <span role="status" className="text-sm text-muted-foreground">
+                {preview?.totalCount !== undefined &&
+                  t('sub.preview.summary', {
+                    kept: preview.nodeCount,
+                    total: preview.totalCount,
+                  })}
+              </span>
+            </div>
+            {preview?.partial && <p className="text-sm text-warning">{t('sub.preview.partial')}</p>}
+            {previewError && (
+              <p role="alert" className="text-sm text-destructive">
+                {t(previewError.detail, { status: preview?.httpStatus })}
+              </p>
+            )}
           </div>
 
           {isEditing && subscription?.userInfo && (
@@ -366,12 +438,12 @@ export function SubscriptionDialog({
               </div>
             </div>
           </details>
-        </div>
+        </fieldset>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
             {t('sub.cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={isSaving}>
+          <Button onClick={handleSave} disabled={isSaving || previewing}>
             {isSaving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {isEditing ? t('sub.saveChange') : t('sub.addAndUpdate')}
           </Button>

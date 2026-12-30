@@ -1857,7 +1857,12 @@
       "parseDetail": "The content is not a valid subscription (failed to parse as Clash, sing-box, Xray, or Base64).",
       "emptyTitle": "Subscription is empty",
       "emptyDetail": "Fetched successfully but no usable nodes were found.",
-      "unknownTitle": "Failed to add",
+      "action": "Preview nodes",
+      "summary": "Keeping {{kept}} of {{total}} nodes",
+      "partial": "Some providers could not be loaded. Only fetched nodes are counted.",
+      "staleTitle": "Subscription changed",
+      "staleDetail": "Subscription or network settings changed during the request. Reopen the subscription and try again.",
+      "unknownTitle": "Unable to verify subscription",
       "unknownDetail": "Could not verify the subscription. Try again later or contact your provider.",
       "filteredTitle": "No nodes left after filtering",
       "filteredDetail": "Every node was filtered out. Check the filter keywords"
