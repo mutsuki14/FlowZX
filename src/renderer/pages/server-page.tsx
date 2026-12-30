@@ -4,6 +4,7 @@ import { api } from '@/ipc/api-client';
 import { ServerList } from '@/components/settings/server-list';
 import { MeshAccessEntry } from '@/components/settings/mesh-access-entry';
 import { ServerConfigDialog } from '@/components/settings/server-config-dialog';
+import type { SubscriptionDraft } from '@shared/subscription-preview';
 import { SubscriptionDialog } from '@/components/settings/subscription-dialog';
 import {
   Plus,
@@ -238,10 +239,10 @@ export function ServerPage() {
     setIsSubDialogOpen(true);
   };
 
-  const handleSaveSubscription = async (subData: Omit<SubscriptionConfig, 'id' | 'createdAt'>) => {
+  const handleSaveSubscription = async (subData: SubscriptionDraft) => {
     const res = await saveSubscription(subData, editingSub);
     // 新增成功：把激活 tab 切到新订阅分组；ok 透传给对话框（失败不关窗、留住用户输入）。
-    if (!editingSub && res.ok && res.sub) setTabOverride(res.sub.id);
+    if (!editingSub && res.ok) setTabOverride(res.sub.id);
     return res;
   };
 
@@ -526,6 +527,7 @@ export function ServerPage() {
         draft={subDraft}
         onSave={handleSaveSubscription}
         subscriptionProxyPolicy={config?.subscriptionProxyPolicy}
+        subscriptionUserAgent={config?.subscriptionUserAgent}
       />
 
       <QrDialog content={subQr} onClose={() => setSubQr(null)} />

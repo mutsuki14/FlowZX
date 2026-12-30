@@ -5,16 +5,20 @@ import { IPC_CHANNELS } from '../../../shared/ipc-channels';
 import type { SubscriptionConfig, ImportParseResult, UserConfig } from '../../../shared/types';
 import { registerIpcHandler } from '../ipc-handler';
 import { SubscriptionService, SubscriptionUpdateResult } from '../../services/SubscriptionService';
-import type { SubscriptionPreviewResult } from '../../../shared/subscription-preview';
-import { ConfigManager } from '../../services/ConfigManager';
-import { resolveSubscriptionViaProxy } from '../../../shared/subscription-proxy';
 import {
-  applyPreferredCoreToExistingServers,
-  applySubscriptionPreferredCore,
-} from '../../../shared/xray';
-import { filterServers, type NodeFilter } from '../../../shared/subscription-filter';
-import { DIRECT_SERVER_ID } from '../../../shared/direct-selection';
-import { pickViableFallbackExit } from '../../../shared/fallback-exit';
+  classifySubscriptionFailure,
+  type SubscriptionPreviewResult,
+  type SubscriptionSaveRequest,
+  type SubscriptionSaveResult,
+} from '../../../shared/subscription-preview';
+import { ConfigManager } from '../../services/ConfigManager';
+import { sameSubscriptionRequest, subscriptionRequest } from '../../../shared/subscription-request';
+import { applyPreferredCoreToExistingServers } from '../../../shared/xray';
+import { filterServers, sameFilter, type NodeFilter } from '../../../shared/subscription-filter';
+import {
+  applySubscriptionRefresh,
+  type SubscriptionFetch,
+} from '../../services/subscription-refresh';
 import { mt } from '../../i18n';
 import { randomUUID } from 'crypto';
 
@@ -55,39 +59,106 @@ export function registerSubscriptionHandlers(
     }
   );
 
-  registerIpcHandler<{ subscription: SubscriptionConfig }, void>(
-    IPC_CHANNELS.SUBSCRIPTION_UPDATE,
-    async (_event: IpcMainInvokeEvent, args: { subscription: SubscriptionConfig }) => {
-      const config = await configManager.loadConfig();
-      if (!config.subscriptions) return;
-
-      const index = config.subscriptions.findIndex((s) => s.id === args.subscription.id);
-      if (index === -1) {
-        throw new Error(`订阅不存在: ${args.subscription.id}`);
-      }
-
-      const prev = config.subscriptions[index];
-      config.subscriptions[index] = args.subscription;
-
-      let corePrefChanged = false;
-      const prevCore = prev.preferredCore ?? 'sing-box';
-      const nextCore = args.subscription.preferredCore ?? 'sing-box';
-      if (prevCore !== nextCore) {
-        const applied = applyPreferredCoreToExistingServers(
-          config.servers,
-          args.subscription.id,
-          args.subscription.preferredCore
-        );
-        if (applied.changed) {
-          config.servers = applied.servers;
-          corePrefChanged = true;
+  // 对话框新增和编辑共用：先在事务外拉取一次，校验通过才把订阅和节点一起提交。
+  // 本地导入的 SUBSCRIPTION_ADD 仍然只登记地址，不联网。
+  registerIpcHandler<SubscriptionSaveRequest, SubscriptionSaveResult>(
+    IPC_CHANNELS.SUBSCRIPTION_SAVE,
+    async (_event, { subscription: draft, id }) => {
+      const base = await configManager.loadConfig();
+      const prev = id === undefined ? undefined : base.subscriptions?.find((s) => s.id === id);
+      if (id !== undefined && !prev) return { ok: false, errorKind: 'stale' };
+      const sub: SubscriptionConfig = {
+        id: prev?.id ?? randomUUID(),
+        createdAt: prev?.createdAt ?? new Date().toISOString(),
+        name: draft.name.trim(),
+        url: draft.url.trim(),
+        autoUpdate: draft.autoUpdate,
+        include: draft.include?.trim() || undefined,
+        exclude: draft.exclude?.trim() || undefined,
+        preferredCore: draft.preferredCore,
+        userAgent: draft.userAgent?.trim() || undefined,
+        updateViaProxy: draft.updateViaProxy,
+      };
+      const request = subscriptionRequest(base, sub);
+      const sameSource = prev?.url === sub.url;
+      const needsFetch =
+        !prev ||
+        !sameSource ||
+        !sameFilter(prev, sub) ||
+        subscriptionRequest(base, prev).userAgent !== request.userAgent;
+      let result: SubscriptionFetch | undefined;
+      if (needsFetch) {
+        try {
+          // 过滤、UA 或地址变化时必须全量拉取，旧 ETag 无法证明本地节点集仍适用。
+          result = await subscriptionService.fetchSubscription(
+            sub.url,
+            sub.id,
+            request.viaProxy,
+            request.userAgent
+          );
+        } catch (error) {
+          return { ok: false, ...classifySubscriptionFailure(error) };
         }
+        if (result.notModified || !result.servers.length) return { ok: false, errorKind: 'empty' };
+        result.servers = filterServers(result.servers, sub);
+        if (!result.servers.length) return { ok: false, errorKind: 'filtered' };
       }
 
-      await configManager.saveConfig(config);
-      if (corePrefChanged) {
-        applyConfigForcingRestart?.(config);
-      }
+      let restart = false;
+      const saved = await configManager.updateConfig((config) => {
+        if (prev && !sameSubscriptionRequest(base, config, prev.id)) return null;
+        const latestRequest = subscriptionRequest(config, sub);
+        if (
+          result &&
+          (latestRequest.viaProxy !== request.viaProxy ||
+            latestRequest.userAgent !== request.userAgent)
+        )
+          return null;
+        const subs = (config.subscriptions ??= []);
+        const index = subs.findIndex((s) => s.id === sub.id);
+        if (prev) {
+          const current = subs[index];
+          // 编辑时不覆盖另一个窗口或导入操作刚修改的表单。
+          if (
+            current.name !== prev.name ||
+            current.autoUpdate !== prev.autoUpdate ||
+            current.preferredCore !== prev.preferredCore ||
+            current.userAgent !== prev.userAgent ||
+            current.updateViaProxy !== prev.updateViaProxy
+          )
+            return null;
+          if (sameSource) sub.userInfo = current.userInfo;
+          if (!result) {
+            sub.lastUpdated = current.lastUpdated;
+            sub.etag = current.etag;
+            sub.lastModified = current.lastModified;
+            sub.hasProviders = current.hasProviders;
+          }
+          subs[index] = sub;
+        } else {
+          subs.push(sub);
+        }
+        if (result) {
+          const diff = applySubscriptionRefresh(config, sub, result, {
+            keepFailedProviders: !!sameSource,
+          });
+          restart =
+            !diff.unchanged && (!result.partial || !prev || !sameSource || !sameFilter(prev, sub));
+        }
+        if (prev && (prev.preferredCore ?? 'sing-box') !== (sub.preferredCore ?? 'sing-box')) {
+          const applied = applyPreferredCoreToExistingServers(
+            config.servers,
+            sub.id,
+            sub.preferredCore
+          );
+          config.servers = applied.servers;
+          restart ||= applied.changed;
+        }
+        return config;
+      });
+      if (!saved) return { ok: false, errorKind: 'stale' };
+      if (restart) applyConfigForcingRestart?.(saved);
+      return { ok: true, sub };
     }
   );
 
@@ -129,131 +200,32 @@ export function registerSubscriptionHandlers(
       }
 
       try {
-        // §16.3.4：条件 GET——provider 型订阅豁免（主正文 304 会掩盖 provider 独立变化）；否则带上次 validator。
+        // provider 可能独立变化，不能只凭主正文的 304 跳过。
         const conditional = subscription.hasProviders
           ? undefined
           : { etag: subscription.etag, lastModified: subscription.lastModified };
+        const request = subscriptionRequest(config, subscription);
         const result = await subscriptionService.fetchSubscription(
           subscription.url,
           subscription.id,
-          resolveSubscriptionViaProxy(config.subscriptionProxyPolicy, subscription.updateViaProxy),
-          subscription.userAgent ?? config.subscriptionUserAgent,
+          request.viaProxy,
+          request.userAgent,
           conditional
         );
-
-        // §16.3.4：304 无变化 → 仅刷元数据（lastUpdated + validators），不 reconcile、不 force-restart（零节点扰动）。
-        if (result.notModified) {
-          subscription.lastUpdated = new Date().toISOString();
-          if (result.etag) subscription.etag = result.etag;
-          if (result.lastModified) subscription.lastModified = result.lastModified;
-          await configManager.saveConfig(config);
-          return {
-            success: true,
-            addedServers: 0,
-            updatedServers: 0,
-            deletedServers: 0,
-            unchanged: true,
-          };
-        }
-
-        // 全部被过滤掉多半是关键词写错：报错并保留现有节点，不清空订阅
         const filtered = filterServers(result.servers, subscription);
-        if (result.servers.length > 0 && filtered.length === 0)
-          throw new Error(mt('subFilterEmpty'));
-        const fetchedServers = applySubscriptionPreferredCore(filtered, subscription.preferredCore);
+        if (!result.notModified && filtered.length === 0) throw new Error(mt('subFilterEmpty'));
 
-        // 获取原来的该订阅下的节点，按稳定指纹对账（不依赖显示名）
-        const oldServers = config.servers.filter((s) => s.subscriptionId === subscription.id);
-        const {
-          servers: newServersToKeep,
-          added,
-          updated,
-          deleted,
-          deletedIds,
-          contentChanged,
-        } = SubscriptionService.reconcileServers(
-          oldServers,
-          fetchedServers,
-          new Date().toISOString()
-        );
-
-        // L-5：200 但节点集内容等价（contentChanged=false，非 partial）→ 仅刷元数据 + validators，不替换 servers
-        // （避免顺序 churn）、返回 unchanged（toast 显「订阅无变化」而非「更新 N 个」，与 304 口径一致）。
-        if (!contentChanged && !result.partial) {
-          subscription.lastUpdated = new Date().toISOString();
-          if (result.userInfo) subscription.userInfo = result.userInfo;
-          subscription.etag = result.etag;
-          subscription.lastModified = result.lastModified;
-          subscription.hasProviders = result.hasProviders;
-          await configManager.saveConfig(config);
-          return {
-            success: true,
-            addedServers: 0,
-            updatedServers: 0,
-            deletedServers: 0,
-            unchanged: true,
-          };
-        }
-
-        // partial（Clash provider 部分失败）→ merge-only 防穿仓：M1 改为 provider 级精确——只保留「失败 provider
-        // 名下」的下架节点（防某 provider 临时 503 误删其托管存量，FlowZ 无本地 path 缓存兜底），成功 provider
-        // 的真下架正常删除。
-        let finalKeep = newServersToKeep;
-        let finalDeleted = deleted;
-        if (result.partial && deletedIds.size > 0) {
-          const leftover = SubscriptionService.leftoverToKeep(
-            oldServers,
-            deletedIds,
-            result.failedProviders
-          );
-          finalKeep = filterServers([...newServersToKeep, ...leftover], subscription);
-          finalDeleted = deleted - (finalKeep.length - newServersToKeep.length);
-        }
-        const otherServers = config.servers.filter((s) => s.subscriptionId !== subscription.id);
-        config.servers = [...otherServers, ...finalKeep];
-
-        // selectedServerId 被删且未被 leftover 保留（partial 精确删除后也可能删掉选中节点）→ 与 auto 路径 F14
-        // （SubscriptionScheduler ~:296-300）严格对称：reselect 存活出口逃死节点（pickFallbackExit 无 latency 取
-        // 首个候选），空则 DIRECT_SERVER_ID 哨兵。**不可置 null**：下方新增的 applyConfigForcingRestart 会让该 null
-        // 选择立即入核 → resolveGlobalExitTag(null) → proxy-selector default='direct' → 用户刚点「更新订阅」流量即
-        // 静默直连（traffic-leak），无任何提示。原实现置 null 与 auto 路径不对称，此处补齐。
-        if (
-          config.selectedServerId &&
-          deletedIds.has(config.selectedServerId) &&
-          !config.servers.some((s) => s.id === config.selectedServerId)
-        ) {
-          // 候选过可用性谓词（排 subnet-only 组网节点，防静默直连，#291）；空则 DIRECT 哨兵。
-          config.selectedServerId = pickViableFallbackExit(config.servers) ?? DIRECT_SERVER_ID;
-        }
-
-        subscription.lastUpdated = new Date().toISOString();
-        if (result.userInfo) {
-          subscription.userInfo = result.userInfo;
-        }
-        // §16.3.4：回写验证器 + hasProviders（下次条件 GET / provider 豁免）。
-        // L-3：200 路径**无条件**写 etag/lastModified（含清除）——服务端撤 validator 后不残留旧值，避免内容回滚伪 304。
-        subscription.etag = result.etag;
-        subscription.lastModified = result.lastModified;
-        subscription.hasProviders = result.hasProviders;
-
-        await configManager.saveConfig(config);
-
-        // §16.3.4b：手动更新 + 节点集真变化 → 强制核去抖重启，把新增/改址节点纳入主核（及测速池）→ 立即可测。
-        // applyConfigForcingRestart 内部 guard 代理未运行/换核窗口（不重启）；无变化不调（省一次重启抖动）。
-        // M-3：partial（provider 瞬时失败）下 leftoverToKeep 会全量恢复被判「删除」的节点 → 最终 config.servers 可能
-        // 与刷新前等价，但 contentChanged（reconcile 在 merge-back 前求值）仍为 true → 会误触整核重启（断连+打断测速）。
-        // 保守：partial 时不 force-restart（违反「无变化恒不重启」不划算）；真变化随下次成功刷新/结构性变更纳入。
-        if (contentChanged && !result.partial) {
-          applyConfigForcingRestart?.(config);
-        }
-
-        return {
-          success: true,
-          addedServers: added,
-          updatedServers: updated,
-          deletedServers: finalDeleted,
-          userInfo: result.userInfo,
-        };
+        let diff: SubscriptionUpdateResult | undefined;
+        const saved = await configManager.updateConfig((latest) => {
+          if (!sameSubscriptionRequest(config, latest, subscription.id)) return null;
+          const current = latest.subscriptions!.find((s) => s.id === subscription.id)!;
+          diff = applySubscriptionRefresh(latest, current, { ...result, servers: filtered });
+          return latest;
+        });
+        if (!saved || !diff) throw new Error(mt('subStale'));
+        // 部分 provider 失败时可能已完整恢复旧节点，沿用不重启策略。
+        if (!diff.unchanged && !result.partial) applyConfigForcingRestart?.(saved);
+        return diff;
       } catch (error: any) {
         return {
           success: false,
@@ -266,7 +238,7 @@ export function registerSubscriptionHandlers(
     }
   );
 
-  // 订阅预检（新增订阅前先行，不写 config）：拉取+解析 URL 返回节点数或分类错误，成功才建记录（避免先加后删闪现）。
+  // 显式预览不写配置，使用与保存和刷新相同的全局策略。
   registerIpcHandler<
     { url: string; viaProxy?: boolean; userAgent?: string } & NodeFilter,
     SubscriptionPreviewResult
@@ -276,9 +248,12 @@ export function registerSubscriptionHandlers(
       _event: IpcMainInvokeEvent,
       args: { url: string; viaProxy?: boolean; userAgent?: string } & NodeFilter
     ) => {
+      const config = await configManager.loadConfig();
       return subscriptionService.previewSubscription(args.url, {
-        viaProxy: args.viaProxy,
-        userAgent: args.userAgent,
+        ...subscriptionRequest(config, {
+          updateViaProxy: args.viaProxy,
+          userAgent: args.userAgent,
+        }),
         include: args.include,
         exclude: args.exclude,
       });

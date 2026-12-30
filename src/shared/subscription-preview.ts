@@ -1,16 +1,26 @@
-/**
- * 订阅预检契约（主/渲染共用单一真值）。
- *
- * 动机（issue：新增订阅先加后删 + 错误不细分）：add 订阅原为「先建记录 → 再拉节点」，拉取失败要么留空订阅
- * 要么删记录（闪现/竞态），且失败只有布尔无原因。改为**预检先行**：add 前用 URL 拉取+解析但不写 config，
- * 返回节点数或**分类错误**；成功才建记录，失败留窗 + 说清原因。
- *
- * 本文件只放「契约 + 纯分类逻辑」（零 electron/网络依赖，可直测）：
- *  - SubscriptionErrorKind：错误分类枚举
- *  - SubscriptionPreviewResult：预检 IPC 返回形状
- *  - classifySubscriptionError：错误 → errorKind 纯映射（main 侧 catch 后调用）
- *  - SUBSCRIPTION_ERROR_I18N_KEY：errorKind → i18n key（渲染侧展示用）
- */
+import type { SubscriptionConfig } from './types';
+
+/** 订阅表单只传可编辑字段。流量、验证器和更新时间由主进程管理。 */
+export type SubscriptionDraft = Pick<
+  SubscriptionConfig,
+  | 'name'
+  | 'url'
+  | 'autoUpdate'
+  | 'userAgent'
+  | 'updateViaProxy'
+  | 'preferredCore'
+  | 'include'
+  | 'exclude'
+>;
+
+export interface SubscriptionSaveRequest {
+  subscription: SubscriptionDraft;
+  id?: string;
+}
+
+export type SubscriptionSaveResult =
+  | { ok: true; sub: SubscriptionConfig }
+  | { ok: false; errorKind?: SubscriptionErrorKind; httpStatus?: number };
 
 export type SubscriptionErrorKind =
   | 'dns' // 域名解析失败
@@ -23,18 +33,20 @@ export type SubscriptionErrorKind =
   | 'parse' // 拉到内容但非有效订阅格式
   | 'empty' // 解析成功但 0 节点
   | 'filtered' // 有节点，但全部被名称过滤掉
+  | 'stale' // 在请求期间订阅或全局请求设置已经变化
   | 'unknown'; // 未归类
 
 export interface SubscriptionPreviewResult {
   ok: boolean;
   /** ok=true：解析并过滤后的可用节点数。 */
   nodeCount?: number;
+  /** 过滤前的可用节点数（包括链式代理所需的前置节点）。 */
+  totalCount?: number;
+  partial?: boolean;
   /** ok=false：错误分类。 */
   errorKind?: SubscriptionErrorKind;
   /** errorKind='http' 时的状态码。 */
   httpStatus?: number;
-  /** 原始（已脱敏）错误信息，仅诊断用，不直接展示给用户。 */
-  message?: string;
 }
 
 /** classifySubscriptionError 的输入：main 侧 catch 后把错误的可判定信号摊平传入。 */
@@ -52,7 +64,7 @@ export interface SubscriptionErrorSignal {
  *  1) httpStatus 显式传入 → http；
  *  2) error.code（ENOTFOUND/ETIMEDOUT/ECONNREFUSED）；
  *  3) Electron net::ERR_* 与中文/英文文案关键字兜底（net.fetch 常把 code 藏在 message）。
- * 真机若出现未覆盖的 message 形态 → 落 unknown（UI 给通用文案 + 原始 message 供上报），不误判。
+ * 真机若出现未覆盖的 message 形态 → 落 unknown（UI 给通用文案），不误判。
  */
 export function classifySubscriptionError(sig: SubscriptionErrorSignal): {
   errorKind: SubscriptionErrorKind;
@@ -102,6 +114,17 @@ export function classifySubscriptionError(sig: SubscriptionErrorSignal): {
   return { errorKind: 'unknown' };
 }
 
+export function classifySubscriptionFailure(error: unknown) {
+  const err = error as { message?: string; code?: string; cause?: { code?: string } } | null;
+  const message = err?.message ?? '';
+  const httpMatch = /HTTP Error:\s*(\d{3})/.exec(message);
+  return classifySubscriptionError({
+    message,
+    code: err?.code ?? err?.cause?.code,
+    httpStatus: httpMatch ? Number(httpMatch[1]) : undefined,
+  });
+}
+
 /** errorKind → i18n key（渲染侧 t() 取展示文案；标题/详情各一，见 i18n `sub.preview.*`）。 */
 export const SUBSCRIPTION_ERROR_I18N_KEY: Record<
   SubscriptionErrorKind,
@@ -117,5 +140,6 @@ export const SUBSCRIPTION_ERROR_I18N_KEY: Record<
   parse: { title: 'sub.preview.parseTitle', detail: 'sub.preview.parseDetail' },
   empty: { title: 'sub.preview.emptyTitle', detail: 'sub.preview.emptyDetail' },
   filtered: { title: 'sub.preview.filteredTitle', detail: 'sub.preview.filteredDetail' },
+  stale: { title: 'sub.preview.staleTitle', detail: 'sub.preview.staleDetail' },
   unknown: { title: 'sub.preview.unknownTitle', detail: 'sub.preview.unknownDetail' },
 };

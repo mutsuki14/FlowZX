@@ -179,6 +179,7 @@ When you import Xray JSON, nodes the form can represent become regular nodes; ev
 - Updates don't interrupt current connections by default (unless they change a node that's in use; see the [FAQ](#faq))
 - Optional updating through the proxy; shows traffic usage and expiry date
 - Filter nodes by keywords in their names: keep only matches, or exclude placeholder entries such as remaining traffic or website notices
+- On desktop, select **Preview nodes** to compare counts before and after filtering. When you change the URL, User-Agent or filters, a failed fetch or an empty result leaves the previous settings and nodes intact.
 - Show a node or subscription as a QR code for another device, including the Android app, to scan and import
 - GitHub downloads can go through a gh-proxy mirror (off by default)
 

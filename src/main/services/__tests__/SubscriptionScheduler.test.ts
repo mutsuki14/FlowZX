@@ -1,4 +1,7 @@
+import type { UserConfig } from '../../../shared/types';
 import { SubscriptionScheduler } from '../SubscriptionScheduler';
+
+jest.mock('electron', () => ({ app: { getVersion: () => '1.0.0' } }));
 
 // per-sub 经代理调度回归：全局三态策略 × per-sub；代理未起只跳过经代理订阅、直连照常；direct/proxy 全局覆盖 per-sub。
 function makeConfig(overrides: Record<string, unknown> = {}) {
@@ -17,9 +20,14 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
 
 function makeScheduler(config: ReturnType<typeof makeConfig>, proxyRunning: boolean) {
   const fetchSubscription = jest.fn().mockResolvedValue({ servers: [] });
+  const committed = jest.fn((next: UserConfig) => Object.assign(config, next));
   const configManager = {
-    loadConfig: jest.fn().mockResolvedValue(config),
-    saveConfig: jest.fn().mockResolvedValue(undefined),
+    loadConfig: jest.fn(async () => structuredClone(config)),
+    updateConfig: jest.fn(async (change: (current: UserConfig) => UserConfig | null) => {
+      const next = change(structuredClone(config) as unknown as UserConfig);
+      if (next) committed(next);
+      return next;
+    }),
   };
   const logManager = { addLog: jest.fn() };
   const notifyConfigChanged = jest.fn();
@@ -43,7 +51,8 @@ function makeScheduler(config: ReturnType<typeof makeConfig>, proxyRunning: bool
     fetchSubscription,
     run,
     pending,
-    configManager,
+    committed,
+    logManager,
     notifyConfigChanged,
     applyConfigForcingRestart,
   };
@@ -141,16 +150,60 @@ describe('SubscriptionScheduler §2 自动刷新分流', () => {
     });
 
   it('F14：自动刷新下架选中节点 → 重选出口（无存活节点回退 direct）+ 强制重启', async () => {
-    const { run, configManager, applyConfigForcingRestart } = makeScheduler(oneSubConfig(), true);
+    const { run, committed, applyConfigForcingRestart } = makeScheduler(oneSubConfig(), true);
     // 默认 fetch mock 返 { servers: [] } → S 被下架、无新节点。
     await run();
-    const saved = configManager.saveConfig.mock.calls[0][0] as { selectedServerId: string };
+    const saved = committed.mock.calls[0][0];
     expect(saved.selectedServerId).toBe('__direct__'); // 无存活节点 → direct 哨兵（非 null）
     expect(applyConfigForcingRestart).toHaveBeenCalledTimes(1); // 逃死节点恒重启
   });
 
+  it('整批合并后才重选出口，可以使用同批另一订阅新增的节点', async () => {
+    const config = oneSubConfig({ subscriptions: makeConfig().subscriptions });
+    const { run, fetchSubscription, committed, applyConfigForcingRestart } = makeScheduler(
+      config,
+      true
+    );
+    fetchSubscription.mockResolvedValueOnce({ servers: [] }).mockResolvedValueOnce({
+      servers: [
+        {
+          id: 'P',
+          name: 'P',
+          subscriptionId: 'p',
+          protocol: 'trojan',
+          address: 'p.example',
+          port: 443,
+          password: 'p',
+        },
+      ],
+    });
+    await run();
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(committed.mock.calls[0][0].selectedServerId).toBe('P');
+    expect(applyConfigForcingRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it('既有的悬空规则目标不会使其它订阅的普通新增触发重启', async () => {
+    const config = oneSubConfig({
+      customRules: [{ enabled: true, targetServerId: 'already-absent' }],
+    });
+    const { run, fetchSubscription, committed, applyConfigForcingRestart } = makeScheduler(
+      config,
+      true
+    );
+    fetchSubscription.mockResolvedValue({
+      servers: [
+        ss({ name: 'S', subscriptionId: 'd' }),
+        ss({ id: 'N', name: 'N', address: '2.2.2.2', subscriptionId: 'd' }),
+      ],
+    });
+    await run();
+    expect(committed.mock.calls[0][0].servers).toHaveLength(2);
+    expect(applyConfigForcingRestart).not.toHaveBeenCalled();
+  });
+
   it('开关 OFF + 仅新增未引用节点（选中 S 仍在）→ 只落盘不重启（defer 待应用）', async () => {
-    const { run, fetchSubscription, configManager, applyConfigForcingRestart } = makeScheduler(
+    const { run, fetchSubscription, committed, applyConfigForcingRestart } = makeScheduler(
       oneSubConfig(),
       true
     );
@@ -163,7 +216,7 @@ describe('SubscriptionScheduler §2 自动刷新分流', () => {
       ],
     });
     await run();
-    const saved = configManager.saveConfig.mock.calls[0][0] as { selectedServerId: string };
+    const saved = committed.mock.calls[0][0];
     expect(saved.selectedServerId).toBe('S'); // 选中未变
     expect(applyConfigForcingRestart).not.toHaveBeenCalled(); // OFF + 未下架 + 选中内容未变 → defer
   });
@@ -257,12 +310,120 @@ describe('SubscriptionScheduler §2 自动刷新分流', () => {
     const ok = makeScheduler(withFilter('剩余'), true);
     ok.fetchSubscription.mockResolvedValue({ servers });
     await ok.run();
-    const saved = ok.configManager.saveConfig.mock.calls[0][0] as { servers: { name: string }[] };
+    const saved = ok.committed.mock.calls[0][0];
     expect(saved.servers.map((s) => s.name)).toEqual(['S', 'N']);
 
     const none = makeScheduler(withFilter('S,N,剩余'), true);
     none.fetchSubscription.mockResolvedValue({ servers });
     await none.run();
-    expect(none.configManager.saveConfig).not.toHaveBeenCalled();
+    expect(none.committed).not.toHaveBeenCalled();
+  });
+
+  it('全部被过滤连续失败时退避从 5 分钟增至 10 分钟，期间不写回时间和验证器', async () => {
+    const config = oneSubConfig({
+      subscriptions: [{ id: 'd', name: 'D', url: 'http://direct', autoUpdate: true, include: 'S' }],
+    });
+    const { fetchSubscription, run, committed, notifyConfigChanged } = makeScheduler(config, true);
+    fetchSubscription.mockResolvedValue({
+      servers: [ss({ name: 'N', subscriptionId: 'd' })],
+      etag: 'bad',
+    });
+    jest.useFakeTimers();
+    try {
+      await run();
+      await run();
+      expect(fetchSubscription).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(5 * 60_000);
+      await run();
+      expect(fetchSubscription).toHaveBeenCalledTimes(2);
+      jest.advanceTimersByTime(5 * 60_000);
+      await run();
+      expect(fetchSubscription).toHaveBeenCalledTimes(2);
+      expect(committed).not.toHaveBeenCalled();
+      expect(notifyConfigChanged).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(5 * 60_000);
+      fetchSubscription.mockResolvedValue({
+        servers: [ss({ name: 'S', subscriptionId: 'd' })],
+        etag: 'valid',
+      });
+      await run();
+      expect(fetchSubscription).toHaveBeenCalledTimes(3);
+      expect(committed.mock.calls[0][0].subscriptions?.[0].etag).toBe('valid');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  const current = oneSubConfig().subscriptions[0];
+  it.each([
+    { kind: '删除订阅', change: { subscriptions: [] } },
+    { kind: '关闭总开关', change: { autoUpdateSubscriptionOnStart: false } },
+    { kind: '关闭自动更新', change: { subscriptions: [{ ...current, autoUpdate: false }] } },
+    { kind: '更改地址', change: { subscriptions: [{ ...current, url: 'http://new' }] } },
+    { kind: '更改 UA', change: { subscriptions: [{ ...current, userAgent: 'new' }] } },
+    { kind: '更改全局 UA', change: { subscriptionUserAgent: 'new' } },
+    { kind: '更改全局代理策略', change: { subscriptionProxyPolicy: 'proxy' } },
+    { kind: '更改过滤器', change: { subscriptions: [{ ...current, exclude: 'HK' }] } },
+    {
+      kind: '手动更新成功',
+      change: { subscriptions: [{ ...current, lastUpdated: '2026-10-01T00:00:00Z' }] },
+    },
+  ])('请求期间$kind：忽略旧响应，不写入、不通知、不重启', async ({ change }) => {
+    const config = oneSubConfig();
+    const { run, fetchSubscription, committed, notifyConfigChanged, applyConfigForcingRestart } =
+      makeScheduler(config, true);
+    fetchSubscription.mockImplementation(async () => {
+      Object.assign(config, change);
+      return { servers: [ss({ name: 'stale', subscriptionId: 'd' })], etag: 'stale' };
+    });
+    await run();
+    expect(committed).not.toHaveBeenCalled();
+    expect(notifyConfigChanged).not.toHaveBeenCalled();
+    expect(applyConfigForcingRestart).not.toHaveBeenCalled();
+  });
+
+  it('过时的 304 不回写验证器，同批其它订阅仍可更新并保留并发设置', async () => {
+    const config = makeConfig();
+    const { fetchSubscription, run, committed, notifyConfigChanged } = makeScheduler(config, true);
+    fetchSubscription
+      .mockImplementationOnce(async () => {
+        config.subscriptions[0].url = 'http://new';
+        config.mixedPort = 9000;
+        return { servers: [], notModified: true, etag: 'stale' };
+      })
+      .mockResolvedValueOnce({ servers: [], notModified: true, etag: 'valid' });
+    await run();
+    expect(committed).toHaveBeenCalledTimes(1);
+    const saved = committed.mock.calls[0][0];
+    expect(saved.mixedPort).toBe(9000);
+    expect(saved.subscriptions?.[0]).toEqual({ ...current, url: 'http://new' });
+    expect(saved.subscriptions?.[1].etag).toBe('valid');
+    expect(notifyConfigChanged).toHaveBeenCalledWith(saved);
+  });
+
+  it('网络失败仅记录分类和 HTTP 状态，不记录异常中的订阅凭据', async () => {
+    const { run, fetchSubscription, logManager } = makeScheduler(oneSubConfig(), true);
+    fetchSubscription.mockRejectedValue(
+      new Error('HTTP Error: 403 https://example.org/secret-token')
+    );
+    await run();
+    const warning = logManager.addLog.mock.calls[0][1];
+    expect(warning).toContain('HTTP 403');
+    expect(warning).not.toContain('secret-token');
+  });
+
+  it('过时的失败不会让用户改过地址的订阅进入退避', async () => {
+    const config = oneSubConfig();
+    const { fetchSubscription, run, committed } = makeScheduler(config, true);
+    fetchSubscription.mockImplementationOnce(async () => {
+      config.subscriptions[0].url = 'http://new';
+      throw new Error('old source unavailable');
+    });
+    await run();
+    expect(committed).not.toHaveBeenCalled();
+    await run();
+    expect(fetchSubscription.mock.calls[1][0]).toBe('http://new');
+    expect(committed).toHaveBeenCalledTimes(1);
   });
 });

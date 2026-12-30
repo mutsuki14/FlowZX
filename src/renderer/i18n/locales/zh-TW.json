@@ -1857,7 +1857,12 @@
       "parseDetail": "內容不是有效訂閱（Clash/sing-box/Xray/Base64 均無法解析）",
       "emptyTitle": "訂閱為空",
       "emptyDetail": "擷取成功但沒有可用節點",
-      "unknownTitle": "新增失敗",
+      "action": "預覽節點",
+      "summary": "共 {{total}} 個，保留 {{kept}} 個",
+      "partial": "部分訂閱來源無法載入，數量僅包含成功取得的節點。",
+      "staleTitle": "訂閱已變更",
+      "staleDetail": "請求期間訂閱或網路設定有變動，請重新開啟訂閱後再試。",
+      "unknownTitle": "無法驗證訂閱",
       "unknownDetail": "無法驗證訂閱，請稍後重試或聯絡機場",
       "filteredTitle": "過濾後沒有剩餘節點",
       "filteredDetail": "所有節點都被過濾掉了，請檢查過濾關鍵字"

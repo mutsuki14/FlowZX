@@ -105,10 +105,15 @@ describe('previewSubscription — 预检分类（不写 config）', () => {
     expect(await svc.previewSubscription(url, { exclude: 'expire' })).toEqual({
       ok: true,
       nodeCount: 1,
+      totalCount: 2,
+      partial: false,
     });
     expect(await svc.previewSubscription(url, { include: 'JP' })).toEqual({
       ok: false,
       errorKind: 'filtered',
+      nodeCount: 0,
+      totalCount: 2,
+      partial: false,
     });
   });
 
@@ -122,12 +127,33 @@ describe('previewSubscription — 预检分类（不写 config）', () => {
     expect(r.errorKind).toBe('empty');
   });
 
-  it('message 已脱敏（不含 query token）', async () => {
-    const svc = newService();
-    spyFetch(svc).mockRejectedValue(new Error('boom https://x.example.com/p?token=SECRET123'));
-    const r = await svc.previewSubscription('https://sub.example.com/c?token=SECRET123', {});
+  it('预览错误和日志都不含路径或查询参数中的凭据', async () => {
+    const log = new FakeLog();
+    const svc = new SubscriptionService(new ProtocolParser(), log as never);
+    spyFetch(svc).mockRejectedValue(
+      new Error('boom https://x.example.com/private/SECRET456?token=SECRET123')
+    );
+    const r = await svc.previewSubscription(
+      'https://sub.example.com/private/SECRET456?token=SECRET123',
+      {}
+    );
     expect(r.ok).toBe(false);
-    expect(r.message ?? '').not.toContain('SECRET123');
+    expect(JSON.stringify([r, log.entries])).not.toMatch(/SECRET123|SECRET456/);
+  });
+
+  it('预览只返回计数和部分失败标记，不包含节点或凭据', async () => {
+    const svc = newService();
+    jest.spyOn(svc, 'fetchSubscription').mockResolvedValue({
+      servers: [{ id: '1', name: 'JP', password: 'secret' } as never],
+      partial: true,
+      failedProviders: ['private'],
+    });
+    expect(await svc.previewSubscription('https://example.com', {})).toEqual({
+      ok: true,
+      nodeCount: 1,
+      totalCount: 1,
+      partial: true,
+    });
   });
 
   it('缺省 opts（无 userAgent/viaProxy）不抛，走默认 UA', async () => {

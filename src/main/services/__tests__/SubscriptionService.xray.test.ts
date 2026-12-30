@@ -181,7 +181,12 @@ describe('Xray JSON 订阅 — 三形态', () => {
   it('预检成功 → nodeCount 与正式拉取一致', async () => {
     serve(v2rayJsonSubscription());
     const p = await newService(new FakeLog()).previewSubscription(URL, {});
-    expect(p).toEqual({ ok: true, nodeCount: V2RAY_JSON_NODE_NAMES.length });
+    expect(p).toEqual({
+      ok: true,
+      nodeCount: V2RAY_JSON_NODE_NAMES.length,
+      totalCount: V2RAY_JSON_NODE_NAMES.length,
+      partial: false,
+    });
   });
 
   it('体积上限沿用（content-length 预检超限 → 拒绝，不解析）', async () => {

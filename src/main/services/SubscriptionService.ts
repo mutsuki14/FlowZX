@@ -22,7 +22,7 @@ import { isServerComplete } from '../../shared/server-completeness';
 import { normalizeDuration } from '../../shared/duration';
 import { filterServers, type NodeFilter } from '../../shared/subscription-filter';
 import {
-  classifySubscriptionError,
+  classifySubscriptionFailure,
   type SubscriptionPreviewResult,
 } from '../../shared/subscription-preview';
 
@@ -748,16 +748,15 @@ export class SubscriptionService {
     return servers;
   }
 
-  /** URL query 脱敏（去整段 query，常含 ?token=），仅用于日志，防 token 落 app.log。 */
+  /** 预览和更新只记录来源站点，订阅凭据也可能位于路径、用户名或无效地址中。 */
   private static redactUrl(url: string): string {
     try {
       const u = new URL(url);
-      return u.search ? `${u.origin}${u.pathname}?<redacted>` : `${u.origin}${u.pathname}`;
+      if (u.protocol === 'http:' || u.protocol === 'https:') return `${u.origin}/<redacted>`;
     } catch {
-      // 非法 URL：截断到 ? 前，兜底去 query
-      const q = url.indexOf('?');
-      return q >= 0 ? `${url.slice(0, q)}?<redacted>` : url;
+      // 无效地址也不能原样写入日志。
     }
+    return '<redacted>';
   }
 
   /** 同指纹去重（Map 首见保留）：内联在前、provider 按声明序在后 → 同节点多源留内联那份。
@@ -1258,7 +1257,7 @@ export class SubscriptionService {
     notModified?: boolean;
   }> {
     try {
-      // url 常含 ?token=，日志脱敏（去 query）防 token 落 app.log。
+      // 预览也经过此路径，日志只保留来源站点。
       this.logManager.addLog(
         'info',
         `正在拉取订阅: ${SubscriptionService.redactUrl(url)}（${viaProxy ? '经代理' : '直连'}）`,
@@ -1302,65 +1301,36 @@ export class SubscriptionService {
       );
 
       return { servers, userInfo, partial, failedProviders, etag, lastModified, hasProviders };
-    } catch (error: any) {
-      // 失败日志同样脱敏 url。
+    } catch (error) {
+      const { errorKind, httpStatus } = classifySubscriptionFailure(error);
       this.logManager.addLog(
         'error',
-        `拉取订阅失败 (${SubscriptionService.redactUrl(url)}): ${error.message}`,
+        `拉取订阅失败 (${SubscriptionService.redactUrl(url)}): ${httpStatus ? `HTTP ${httpStatus}` : errorKind}`,
         'Subscription'
       );
       throw error;
     }
   }
 
-  /**
-   * 订阅预检（新增订阅前先行）。动机（先加后删闪现/竞态 + 失败无原因）：add 原为「先建记录 → 再拉节点」，
-   * 拉取失败要么留空订阅要么删记录（闪现），且只有布尔无原因。改为**预检先行**——用 URL **拉取 + 解析但
-   * 不写 config、不建订阅记录、不碰 reconcile**；成功返回节点数，失败返回**分类错误**供 UI 说清原因 + 留窗。
-   *
-   * 复用 fetchSubscriptionText（含 SSRF guard——安全硬要求，绝不自写 fetch）+ parseSubscriptionContent
-   * （throwOnEmpty:true → 0 节点抛错，经 classifySubscriptionError 落 empty 分类）。tempSubId 随机、仅供解析
-   * 用不入库（预检产物整体丢弃，只取 servers.length）。
-   */
+  /** 只返回预览统计和分类错误，不写入配置，不把节点凭据传给渲染进程。 */
   async previewSubscription(
     url: string,
     opts: { viaProxy?: boolean; userAgent?: string } & NodeFilter
   ): Promise<SubscriptionPreviewResult> {
-    const viaProxy = opts.viaProxy ?? false;
-    const userAgent = opts.userAgent?.trim() || defaultSubscriptionUserAgent();
-    const tempSubId = randomUUID(); // 不入库
     try {
-      const { text } = await this.fetchSubscriptionText(
+      const { servers, partial } = await this.fetchSubscription(
         url,
-        viaProxy,
-        userAgent,
-        AbortSignal.timeout(SubscriptionService.MAIN_FETCH_TIMEOUT_MS)
+        randomUUID(),
+        opts.viaProxy,
+        opts.userAgent
       );
-      const { servers } = await this.parseSubscriptionContent(text.trim(), tempSubId, {
-        allowProviders: true,
-        viaProxy,
-        userAgent,
-        throwOnEmpty: true,
-      });
       const nodeCount = filterServers(servers, opts).length;
-      return nodeCount > 0 ? { ok: true, nodeCount } : { ok: false, errorKind: 'filtered' };
-    } catch (err: any) {
-      // 摊平错误信号交纯分类器（不自己判分类）：message + code(err.code ?? cause.code) + 从
-      // 'HTTP Error: NNN'（fetchSubscriptionText 的 HTTP 失败文案 `HTTP Error: ${status} ${statusText}`）提 status。
-      const message: string = err?.message ?? '';
-      const httpMatch = /HTTP Error:\s*(\d{3})/.exec(message);
-      const httpStatus = httpMatch ? parseInt(httpMatch[1], 10) : undefined;
-      const cls = classifySubscriptionError({
-        message,
-        code: err?.code ?? err?.cause?.code,
-        httpStatus,
-      });
-      return {
-        ok: false,
-        errorKind: cls.errorKind,
-        httpStatus: cls.httpStatus,
-        message: SubscriptionService.redactUrl(message), // 脱敏，仅诊断
-      };
+      const counts = { nodeCount, totalCount: servers.length, partial: !!partial };
+      return nodeCount > 0
+        ? { ok: true, ...counts }
+        : { ok: false, ...counts, errorKind: servers.length ? 'filtered' : 'empty' };
+    } catch (error) {
+      return { ok: false, ...classifySubscriptionFailure(error) };
     }
   }
 

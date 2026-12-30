@@ -7,9 +7,13 @@ import { api } from '../ipc/api-client';
 import { ErrorHandler } from '../lib/error-handler';
 import i18n from '../i18n';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
-import type { SubscriptionPreviewResult } from '../../shared/subscription-preview';
+import type {
+  SubscriptionPreviewResult,
+  SubscriptionSaveRequest,
+  SubscriptionSaveResult,
+} from '../../shared/subscription-preview';
 import type { NodeFilter } from '../../shared/subscription-filter';
-import type { ApiResponse, ServerConfig, SubscriptionConfig } from './types';
+import type { ApiResponse, ServerConfig } from './types';
 
 /**
  * Logging APIs
@@ -179,27 +183,21 @@ export async function updateCore(downloadUrl: string): Promise<ApiResponse<boole
 /**
  * Subscription Management APIs
  */
-export async function addSubscription(
-  subscription: Omit<SubscriptionConfig, 'id' | 'createdAt'>
-): Promise<ApiResponse<any>> {
+export async function saveSubscription(
+  request: SubscriptionSaveRequest
+): Promise<SubscriptionSaveResult> {
   try {
-    const newSub = await api.subscription.add(subscription);
-    ErrorHandler.showSuccess(i18n.t('apiToast.subAdded'));
-    return { success: true, data: newSub };
-  } catch (error: any) {
-    ErrorHandler.handleApiError(error, i18n.t('apiToast.addSub'));
-    return { success: false, error: error?.message };
-  }
-}
-
-export async function updateSubscription(subscription: any): Promise<ApiResponse<void>> {
-  try {
-    await api.subscription.update(subscription);
-    ErrorHandler.showSuccess(i18n.t('apiToast.subUpdated'));
-    return { success: true };
-  } catch (error: any) {
-    ErrorHandler.handleApiError(error, i18n.t('apiToast.updateSub'));
-    return { success: false, error: error?.message };
+    const result = await api.subscription.save(request);
+    if (result.ok) {
+      ErrorHandler.showSuccess(i18n.t(request.id ? 'apiToast.subUpdated' : 'apiToast.subAdded'));
+    }
+    return result;
+  } catch (error) {
+    ErrorHandler.handleApiError(
+      error,
+      i18n.t(request.id ? 'apiToast.updateSub' : 'apiToast.addSub')
+    );
+    return { ok: false };
   }
 }
 
@@ -249,7 +247,7 @@ export async function updateSubscriptionServers(subscriptionId: string): Promise
 }
 
 /**
- * 订阅预检（add 前先行，不写 config）：直接返回契约结果 SubscriptionPreviewResult（ok/errorKind/httpStatus）——
+ * 订阅预览（不写 config）：直接返回契约结果 SubscriptionPreviewResult（ok/errorKind/httpStatus）——
  * **不套 {success,data} 信封、不 toast**（错误文案由对话框按 errorKind 分类展示）。IPC 传输异常（预检本身不 throw）
  * → 兜底 unknown。
  */
@@ -259,8 +257,8 @@ export async function previewSubscription(
 ): Promise<SubscriptionPreviewResult> {
   try {
     return await api.subscription.preview(url, opts);
-  } catch (error: any) {
-    return { ok: false, errorKind: 'unknown', message: error?.message };
+  } catch {
+    return { ok: false, errorKind: 'unknown' };
   }
 }
 
