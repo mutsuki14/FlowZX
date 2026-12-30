@@ -6,13 +6,32 @@
  * 排程守卫 `!== null` 反转成 `=== null`（= 回到「拦下即丢弃」的缺陷形态），534 个测试全绿。
  * 与 lastDnsFlush 漏抄 partial 是同一形态：零件有测、门之间的缝就是生产路径。
  *
- * 只桩 flushOsDnsCache，不起核、不碰宿主网络。
+ * 固定网卡和 resolver 输入，模拟 flushOsDnsCache，不起核、不碰宿主网络。
  */
 const os = require('os');
 const path = require('path');
 const fsSync = require('fs');
 
 const TMP = fsSync.mkdtempSync(path.join(os.tmpdir(), 'flowz-dnsflush-wiring-'));
+
+// 接线测试要能区分「没有读取网卡」与「主机碰巧没有非回环地址」，也不依赖 systemd。
+jest.mock('os', () => ({
+  ...jest.requireActual('os'),
+  networkInterfaces: () => ({
+    eth0: [{ family: 'IPv4', address: '192.0.2.10', internal: false }],
+  }),
+}));
+
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return {
+    ...actual,
+    readFileSync: (file: string, ...args: unknown[]) =>
+      file === '/run/systemd/resolve/resolv.conf'
+        ? 'nameserver 192.0.2.53\n'
+        : actual.readFileSync(file, ...args),
+  };
+});
 
 jest.mock('electron', () => ({
   app: { getPath: () => TMP, getVersion: () => '9.9.9', isPackaged: false, getAppPath: () => TMP },
@@ -242,15 +261,12 @@ describe('乱序 settle 接线', () => {
 describe('指纹组装接线', () => {
   it('非 Linux 退化为纯地址指纹，不含 resolver 段', async () => {
     const fp = await withPlatformAsync('darwin', async () => makeSvc().readNetworkFingerprint());
-    expect(fp).not.toContain('#resolver');
+    expect(fp).toBe('eth0|IPv4|192.0.2.10');
   });
 
   it('Linux 下以地址指纹为前缀（resolver 段只追加、不篡改地址部分）', async () => {
     const fp = await withPlatformAsync('linux', async () => makeSvc().readNetworkFingerprint());
-    const addrOnly = await withPlatformAsync('darwin', async () =>
-      makeSvc().readNetworkFingerprint()
-    );
-    expect(fp.startsWith(addrOnly)).toBe(true);
+    expect(fp).toBe('eth0|IPv4|192.0.2.10\n#resolver\nnameserver 192.0.2.53');
   });
 });
 
